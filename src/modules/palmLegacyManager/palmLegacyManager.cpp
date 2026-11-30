@@ -3774,6 +3774,9 @@ bool PalmLegacyManager::_callStatusUpdate(LSHandle *sh, LSMessage *message, void
         {
             calls[0]["transport"].asString(line.transport);
             calls[0]["video"].asBool(line.video);
+            /* luneos-imsd: a cellular (IMS) call whose audio is on the host */
+            if (auto hostMedia = LegacyRequest::boolean(calls[0], "hostMedia"))
+                line.hostMedia = *hostMedia;
         }
 
         bool outgoingVideo = false, incomingVideo = false;
