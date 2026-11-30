@@ -55,6 +55,13 @@ void CallState::report(const std::string &reporter, const std::vector<Line> &lin
     Calls calls;
     for (const Line &line : lines)
     {
+        /* A host-media call needs the VoIP mode from the moment it is
+         * placed: the phone app says "in call" on dialing, and the carrier
+         * mode would put the card on its voicecall profile only for the
+         * switch back to happen with the call's streams already open. */
+        if (line.hostMedia && (line.status == eCallStatus_Dialing ||
+                               line.status == eCallStatus_Connecting))
+            calls.hostMedia = true;
         if (!inCall(line.status))
             continue;
         if (line.transport == carrierTransport)

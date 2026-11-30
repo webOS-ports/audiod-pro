@@ -197,15 +197,36 @@ TEST(CallState, AConnectorsCallIsNotHostMediaByDefault)
     EXPECT_EQ(eCallMode_Carrier, state.mode());
 }
 
-TEST(CallState, OnlyALiveHostMediaCallCounts)
+// An outgoing host-media call is VoIP from the dial on, so the card never
+// goes to its voicecall profile and back with the call's streams open.
+TEST(CallState, AnOutgoingHostMediaCallIsVoipFromTheDial)
 {
-    CallState::Line ims = line(eCallStatus_Dialing, "com.palm.ims");
+    for (ECallStatus status : {eCallStatus_Dialing, eCallStatus_Connecting})
+    {
+        CallState::Line ims = line(status, "com.palm.ims");
+        ims.hostMedia = true;
+
+        CallState state;
+        state.setCarrierCall(true);
+        state.report("org.webosports.ims", {ims});
+        EXPECT_EQ(eCallMode_Voip, state.mode());
+    }
+}
+
+// A ringing host-media call is not in progress yet.
+TEST(CallState, AnIncomingHostMediaCallIsNotACallYet)
+{
+    CallState::Line ims = line(eCallStatus_Incoming, "com.palm.ims");
     ims.hostMedia = true;
 
     CallState state;
     state.setCarrierCall(true);
     state.report("org.webosports.ims", {ims});
     EXPECT_EQ(eCallMode_Carrier, state.mode());
+
+    CallState idle;
+    idle.report("org.webosports.ims", {ims});
+    EXPECT_EQ(eCallMode_None, idle.mode());
 }
 
 // Teams sends a made-up carrier line before its own one (a webOS 3.0.5
