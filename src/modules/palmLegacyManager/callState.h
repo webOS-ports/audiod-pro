@@ -176,7 +176,13 @@ private:
         bool hostMedia = false;
     };
 
+    bool hostMediaReported() const;
+    void updateHostMediaCall();
+
     bool mCarrierCall = false;
+    //! The phone app's cellular call is a host-media call: one was reported
+    //! while it went on. Cleared when the phone app's call ends.
+    bool mHostMediaCall = false;
     std::map<std::string, Calls> mReported;
 };
 

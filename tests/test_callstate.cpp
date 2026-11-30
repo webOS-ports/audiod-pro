@@ -184,8 +184,44 @@ TEST(CallState, AHostMediaCallIsVoipThoughThePhoneAppSaysCellular)
     other.report(kImsd, {ims});
     EXPECT_EQ(eCallMode_Voip, other.mode());
 
-    // when the IMS call ends, the cellular call (if any) is the modem's again
+    // the IMS call ends before the phone app says its call did: that call
+    // is the same one, ending, and stays VoIP until the phone app catches up
     state.report(kImsd, {});
+    EXPECT_EQ(eCallMode_Voip, state.mode());
+    state.setCarrierCall(false);
+    EXPECT_EQ(eCallMode_None, state.mode());
+
+    // a cellular call after it is the modem's again
+    state.setCarrierCall(true);
+    EXPECT_EQ(eCallMode_Carrier, state.mode());
+}
+
+// The phone app may also catch up first: then the IMS call's own end ends it.
+TEST(CallState, AHostMediaCallEndsWhicheverSaysSoLast)
+{
+    const std::string kImsd = "org.webosports.ims";
+    CallState::Line ims = line(eCallStatus_Active, "com.palm.ims");
+    ims.hostMedia = true;
+
+    CallState state;
+    state.setCarrierCall(true);
+    state.report(kImsd, {ims});
+    state.setCarrierCall(false);
+    EXPECT_EQ(eCallMode_Voip, state.mode());
+    state.report(kImsd, {});
+    EXPECT_EQ(eCallMode_None, state.mode());
+    state.setCarrierCall(true);
+    EXPECT_EQ(eCallMode_Carrier, state.mode());
+}
+
+// Without a host-media call in it, the phone app's call is the modem's
+// throughout, whatever VoIP calls come and go meanwhile.
+TEST(CallState, AConnectorsCallEndingLeavesTheCarrierCall)
+{
+    CallState state;
+    state.setCarrierCall(true);
+    state.report(kPurple, {line(eCallStatus_Active, kWhatsApp)});
+    state.report(kPurple, {});
     EXPECT_EQ(eCallMode_Carrier, state.mode());
 }
 

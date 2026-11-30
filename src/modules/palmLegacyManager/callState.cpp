@@ -39,6 +39,21 @@ bool CallState::inCall(ECallStatus status)
 void CallState::setCarrierCall(bool inCall)
 {
     mCarrierCall = inCall;
+    updateHostMediaCall();
+}
+
+bool CallState::hostMediaReported() const
+{
+    return std::any_of(mReported.begin(), mReported.end(),
+                       [](const auto &reported) { return reported.second.hostMedia; });
+}
+
+void CallState::updateHostMediaCall()
+{
+    if (hostMediaReported())
+        mHostMediaCall = true;
+    else if (!mCarrierCall)
+        mHostMediaCall = false;
 }
 
 void CallState::report(const std::string &reporter, const std::vector<Line> &lines)
@@ -47,6 +62,7 @@ void CallState::report(const std::string &reporter, const std::vector<Line> &lin
     {
         if (mReported.erase(reporter) == 0)
             mReported.clear();
+        updateHostMediaCall();
         return;
     }
 
@@ -76,6 +92,7 @@ void CallState::report(const std::string &reporter, const std::vector<Line> &lin
         }
     }
     mReported[reporter] = calls;
+    updateHostMediaCall();
 }
 
 ECallMode CallState::mode() const
@@ -84,8 +101,14 @@ ECallMode CallState::mode() const
     /* A host-media IMS call shows as cellular in the phone app, which reports
      * it as a carrier call; the call mode it needs is VoIP's. On the A3 2015
      * the droid card's voicecall profiles give the host a silent microphone. */
-    if (std::any_of(mReported.begin(), mReported.end(),
-                    [](const auto &reported) { return reported.second.hostMedia; }))
+    if (hostMediaReported())
+        return eCallMode_Voip;
+    /* The host-media call has ended but the phone app has not caught up:
+     * its cellular call is that same call, going. The carrier mode now
+     * would switch the card to its voicecall profile for the moment until
+     * it does, and the droid card's HAL crashed PulseAudio on that switch
+     * (A3 2015, 2026-11-30, at a VoWiFi call's BYE). */
+    if (mCarrierCall && mHostMediaCall)
         return eCallMode_Voip;
     if (mCarrierCall)
         return eCallMode_Carrier;
