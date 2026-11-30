@@ -65,6 +65,7 @@ void CallState::report(const std::string &reporter, const std::vector<Line> &lin
         {
             calls.voip = true;
             calls.video = calls.video || line.video;
+            calls.hostMedia = calls.hostMedia || line.hostMedia;
         }
     }
     mReported[reporter] = calls;
@@ -73,6 +74,12 @@ void CallState::report(const std::string &reporter, const std::vector<Line> &lin
 ECallMode CallState::mode() const
 {
     bool voip = false;
+    /* A host-media IMS call shows as cellular in the phone app, which reports
+     * it as a carrier call; the call mode it needs is VoIP's. On the A3 2015
+     * the droid card's voicecall profiles give the host a silent microphone. */
+    if (std::any_of(mReported.begin(), mReported.end(),
+                    [](const auto &reported) { return reported.second.hostMedia; }))
+        return eCallMode_Voip;
     if (mCarrierCall)
         return eCallMode_Carrier;
     for (const auto &reported : mReported)

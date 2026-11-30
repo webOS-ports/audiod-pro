@@ -71,6 +71,10 @@ public:
         ECallStatus status;
         std::string transport;
         bool video;
+        //! The call's audio is carried by the host, not the modem, although
+        //! the phone app shows it (and reports it) as a cellular call: an IMS
+        //! call from luneos-imsd on a phone whose modem does no IMS.
+        bool hostMedia = false;
     };
 
     //! The transport of the carrier (modem) stack; anything else is VoIP.
@@ -85,7 +89,10 @@ public:
     //! A reporter's phone/CallStatusUpdate: all of its lines.
     void report(const std::string &reporter, const std::vector<Line> &lines);
 
-    //! What the calls need: a carrier call wins over VoIP.
+    //! What the calls need: a carrier call wins over VoIP, unless a call's
+    //! audio is on the host (Line::hostMedia) - then the cellular call the
+    //! phone app reports is that same call, and the modem's voice path would
+    //! silence the host's microphone.
     ECallMode mode() const;
     //! Whether a call in progress carries video.
     bool video() const;
@@ -166,6 +173,7 @@ private:
         bool carrier = false;
         bool voip = false;
         bool video = false;
+        bool hostMedia = false;
     };
 
     bool mCarrierCall = false;

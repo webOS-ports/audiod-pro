@@ -166,6 +166,48 @@ TEST(CallState, ACarrierCallWinsOverVoip)
     EXPECT_EQ(eCallMode_Carrier, other.mode());
 }
 
+// luneos-imsd's IMS call is a cellular call to the phone app, which reports
+// it as one, but its audio is on the host: it needs the VoIP call mode.
+TEST(CallState, AHostMediaCallIsVoipThoughThePhoneAppSaysCellular)
+{
+    const std::string kImsd = "org.webosports.ims";
+    CallState::Line ims = line(eCallStatus_Active, "com.palm.ims");
+    ims.hostMedia = true;
+
+    CallState state;
+    state.setCarrierCall(true);
+    state.report(kImsd, {ims});
+    EXPECT_EQ(eCallMode_Voip, state.mode());
+
+    CallState other;
+    other.report(kLunaSend, {line(eCallStatus_Active, kTelephony)});
+    other.report(kImsd, {ims});
+    EXPECT_EQ(eCallMode_Voip, other.mode());
+
+    // when the IMS call ends, the cellular call (if any) is the modem's again
+    state.report(kImsd, {});
+    EXPECT_EQ(eCallMode_Carrier, state.mode());
+}
+
+TEST(CallState, AConnectorsCallIsNotHostMediaByDefault)
+{
+    CallState state;
+    state.setCarrierCall(true);
+    state.report(kPurple, {line(eCallStatus_Active, kWhatsApp)});
+    EXPECT_EQ(eCallMode_Carrier, state.mode());
+}
+
+TEST(CallState, OnlyALiveHostMediaCallCounts)
+{
+    CallState::Line ims = line(eCallStatus_Dialing, "com.palm.ims");
+    ims.hostMedia = true;
+
+    CallState state;
+    state.setCarrierCall(true);
+    state.report("org.webosports.ims", {ims});
+    EXPECT_EQ(eCallMode_Carrier, state.mode());
+}
+
 // Teams sends a made-up carrier line before its own one (a webOS 3.0.5
 // workaround). An update is the whole truth for its sender, so the made-up
 // line does not outlive the real one.
