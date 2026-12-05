@@ -239,7 +239,7 @@ bool DeviceManager:: setInternalCardDetails(const pbnjson::JValue& internalListI
                     PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find sink tsched,setting default to 0");
                     tsched=0;
                 }
-                if (sinkArrItem["fragmentSize"].asNumber(fragmentSize) != CONV_OK)
+                if (!sinkArrItem["fragmentSize"].isNumber() || sinkArrItem["fragmentSize"].asNumber(fragmentSize) != CONV_OK)
                 {
                     PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find sink fragmentSize,,setting default to 4096");
                     fragmentSize=4096;
@@ -315,7 +315,7 @@ bool DeviceManager:: setInternalCardDetails(const pbnjson::JValue& internalListI
                     PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find source tsched,,setting default to 0");
                     tsched=0;
                 }
-                if (sourceArrItem["fragmentSize"].asNumber(fragmentSize) != CONV_OK)
+                if (!sourceArrItem["fragmentSize"].isNumber() || sourceArrItem["fragmentSize"].asNumber(fragmentSize) != CONV_OK)
                 {
                     PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find source fragmentSize,,setting default to 4096");
                     fragmentSize=4096;
@@ -410,7 +410,7 @@ bool DeviceManager:: setExternalCardDetails(const pbnjson::JValue& externalListI
                     PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find sink tsched,,setting default to 0");
                     tsched=0;
                 }
-                if (sinkArrItem["fragmentSize"].asNumber(fragmentSize) != CONV_OK)
+                if (!sinkArrItem["fragmentSize"].isNumber() || sinkArrItem["fragmentSize"].asNumber(fragmentSize) != CONV_OK)
                 {
                     PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find sink fragmentSize,,setting default to 4096");
                     fragmentSize=4096;
@@ -468,9 +468,10 @@ bool DeviceManager:: setExternalCardDetails(const pbnjson::JValue& externalListI
                 {
                     PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find source tsched");
                 }
-                if (sourceArrItem["fragmentSize"].asNumber(fragmentSize) != CONV_OK)
+                if (!sourceArrItem["fragmentSize"].isNumber() || sourceArrItem["fragmentSize"].asNumber(fragmentSize) != CONV_OK)
                 {
-                    PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find source fragmentSize");
+                    PM_LOG_INFO(MSGID_DEVICE_MANAGER, INIT_KVCOUNT, "Unable to find source fragmentSize,setting default to 4096");
+                    fragmentSize=4096;
                 }
                 if (sourceArrItem["preCondition"].isArray() && sourceArrItem["preCondition"].arraySize() > 0)
                 {

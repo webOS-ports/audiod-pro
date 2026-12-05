@@ -111,6 +111,25 @@ extern const char * STANDARD_JSON_SUCCESS;
 #define REPEATED_REQUEST_ERROR_CODE 4
 
 /*
+ * A parameter of a parsed message, read without pbnjson's log line for one
+ * that is left out; JsonMessageParser::get() and LSMessageJsonParser::get().
+ */
+inline bool getBool(const pbnjson::JValue &value, bool &boolean)
+{
+    if (value.isNull())
+    {
+        boolean = false;
+        return false;
+    }
+    return value.asBool(boolean) == CONV_OK;
+}
+
+template <class T> bool getNumber(const pbnjson::JValue &value, T &number)
+{
+    return value.isNumber() && value.asNumber<T>(number) == CONV_OK;
+}
+
+/*
  * Helper class to parse a json message using a schema (if specified)
  */
 class JsonMessageParser
@@ -121,9 +140,14 @@ public:
     pbnjson::JValue            get()                                        { return mParser.getDom(); }
 
     // convenience functions to get a parameter directly.
+    // An optional parameter left out reads as JSON null. pbnjson logs
+    // "Trying to access 0 as a number" when asNumber() is given one, and
+    // "Attempting to convert NULL to boolean" for asBool(), so look first.
+    // The results are as before: asNumber() leaves the number alone and
+    // asBool() writes false for a missing parameter.
     bool                    get(const char * name, std::string & str)    { return get()[name].asString(str) == CONV_OK; }
-    bool                    get(const char * name, bool & boolean)        { return get()[name].asBool(boolean) == CONV_OK; }
-    template <class T> bool    get(const char * name, T & number)            { return get()[name].asNumber<T>(number) == CONV_OK; }
+    bool                    get(const char * name, bool & boolean)        { return getBool(get()[name], boolean); }
+    template <class T> bool    get(const char * name, T & number)            { return getNumber(get()[name], number); }
 
 private:
     const char *                mJson;
@@ -156,10 +180,10 @@ public:
     pbnjson::JValue            get()                                        { return mParser.getDom(); }
     const char *            getPayload()                                { return LSMessageGetPayload(mMessage); }
 
-    // convenience functions to get a parameter directly.
+    // convenience functions to get a parameter directly; see JsonMessageParser.
     bool                    get(const char * name, std::string & str)    { return get()[name].asString(str) == CONV_OK; }
-    bool                    get(const char * name, bool & boolean)        { return get()[name].asBool(boolean) == CONV_OK; }
-    template <class T> bool    get(const char * name, T & number)            { return get()[name].asNumber<T>(number) == CONV_OK; }
+    bool                    get(const char * name, bool & boolean)        { return getBool(get()[name], boolean); }
+    template <class T> bool    get(const char * name, T & number)            { return getNumber(get()[name], number); }
 
 private:
     LSMessage *                    mMessage;

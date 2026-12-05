@@ -56,11 +56,17 @@ const char *const LegacyRequest::RINGER_SWITCH =
                   REQUIRED_1(ringtone));
 
 /* The results, not the targets, tell: asBool() writes false into its target
- * also for a missing key, asNumber() and asString() leave it as it was. */
+ * also for a missing key, asNumber() and asString() leave it as it was.
+ * For anything of the wrong type, a missing key included, pbnjson also logs:
+ * asNumber() "Trying to access 0 as a number", asBool() "Attempting to
+ * convert NULL to boolean" and the like. So boolean() and integer() check
+ * the type first, which gives the same results without the noise; asString()
+ * checks it by itself. */
 std::optional<bool> LegacyRequest::boolean(const pbnjson::JValue &payload, const char *key)
 {
     bool v = false;
-    if (!payload.isObject() || payload[key].asBool(v) != CONV_OK)
+    if (!payload.isObject() || !payload[key].isBoolean()
+        || payload[key].asBool(v) != CONV_OK)
         return std::nullopt;
     return v;
 }
@@ -68,7 +74,8 @@ std::optional<bool> LegacyRequest::boolean(const pbnjson::JValue &payload, const
 std::optional<int32_t> LegacyRequest::integer(const pbnjson::JValue &payload, const char *key)
 {
     int32_t v = 0;
-    if (!payload.isObject() || payload[key].asNumber<int32_t>(v) != CONV_OK)
+    if (!payload.isObject() || !payload[key].isNumber()
+        || payload[key].asNumber<int32_t>(v) != CONV_OK)
         return std::nullopt;
     return v;
 }

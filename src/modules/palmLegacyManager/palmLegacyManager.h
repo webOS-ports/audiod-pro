@@ -177,6 +177,8 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
         std::string mActiveSoundOutput;
         int mMasterVolume;
         bool mMasterMuted;
+        //! a reply to the master/getVolume subscription has arrived
+        bool mMasterStatusSeen;
 
         /* Headphones and Bluetooth audio. The jack is followed through
          * PulseAudio port availability; Bluetooth through audioRouter's active

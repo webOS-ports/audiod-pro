@@ -141,6 +141,7 @@ SET (modules_files
         src/modules/palmLegacyManager/voipRoute.cpp
         src/modules/palmLegacyManager/settingsRequest.cpp
         src/modules/palmLegacyManager/legacyRequest.cpp
+        src/modules/palmLegacyManager/masterStatus.cpp
         src/modules/palmLegacyManager/callVolume.cpp
         src/modules/palmLegacyManager/voiceVolumeStream.cpp
         src/modules/palmLegacyManager/suspendVoter.cpp

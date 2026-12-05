@@ -25,6 +25,7 @@
 #include "palmLegacyManager.h"
 #include "settingsRequest.h"
 #include "legacyRequest.h"
+#include "masterStatus.h"
 #include "audioPolicyManager.h"
 #include "callMediaMute.h"
 #include "audioRouter.h"
@@ -95,6 +96,7 @@ PalmLegacyManager::PalmLegacyManager(ModuleConfig* const pConfObj) :
     mActiveSoundOutput(""),
     mMasterVolume(0),
     mMasterMuted(false),
+    mMasterStatusSeen(false),
     mJackState(eJack_Unknown),
     mJackSeenUnplugged(false),
     mBtAudioSink(""),
@@ -700,23 +702,28 @@ bool PalmLegacyManager::_masterVolumeStatusCb(LSHandle *sh, LSMessage *reply, vo
     if (!obj.isObject())
         return true;
 
-    bool changed = false;
-    int volume = 0;
-    bool muted = false;
-    std::string soundOutput;
+    /* The first reply answers the subscribe call itself; the rest are the
+     * master's notifications. */
+    const bool firstReply = !self->mMasterStatusSeen;
+    self->mMasterStatusSeen = true;
 
-    if (obj["volume"].asNumber(volume) == CONV_OK && volume != self->mMasterVolume)
+    const std::optional<MasterStatus::Reading> status = MasterStatus::parse(obj);
+    if (!status || !MasterStatus::applies(self->mActiveSoundOutput, firstReply, status->output))
+        return true;
+    if (self->mActiveSoundOutput.empty())
+        self->mActiveSoundOutput = status->output;
+
+    bool changed = false;
+    if (status->volume && *status->volume != self->mMasterVolume)
     {
-        self->mMasterVolume = volume;
+        self->mMasterVolume = *status->volume;
         changed = true;
     }
-    if (obj["muted"].asBool(muted) == CONV_OK && muted != self->mMasterMuted)
+    if (status->muted && *status->muted != self->mMasterMuted)
     {
-        self->mMasterMuted = muted;
+        self->mMasterMuted = *status->muted;
         changed = true;
     }
-    if (obj["soundOutput"].asString(soundOutput) == CONV_OK && !soundOutput.empty())
-        self->mActiveSoundOutput = soundOutput;
 
     /* Anything that moves the master volume -- the device menu's Media slider,
      * the hardware keys, another app -- lands here, so legacy subscribers see
@@ -739,6 +746,7 @@ void PalmLegacyManager::subscribeMasterVolume()
         return;
     }
 
+    mMasterStatusSeen = false;
     if (!LSCall(sh, MASTER_GET_VOLUME, "{\"subscribe\":true}",
                 &PalmLegacyManager::_masterVolumeStatusCb, this, nullptr, &lserror))
     {
