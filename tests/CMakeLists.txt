@@ -31,7 +31,8 @@
 # hands-free headset (btCall) and whether one connecting during a call
 # takes it (headsetTakesCall) and what a request to change that asks for
 # (settingsRequest), what the Palm-era methods' payloads must hold
-# (legacyRequest), reading a request's parameters (messageUtils), the
+# (legacyRequest), reading a request's parameters (messageUtils), what the
+# Palm-era view takes from the master volume's replies (masterStatus), the
 # in-call volume per route (callVolume), oFono's hands-free audio agent against a
 # private bus (hfpAgent), stream classes the router sends elsewhere than
 # the rest while an output is in use (classRoute), and the sink a USB
@@ -66,6 +67,7 @@ add_executable(audiod-tests
     ${CMAKE_SOURCE_DIR}/src/modules/audioRouter/classRoute.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/settingsRequest.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/legacyRequest.cpp
+    ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/masterStatus.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/callVolume.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/suspendVoter.cpp
     test_btstate.cpp
@@ -92,6 +94,7 @@ add_executable(audiod-tests
     test_headsettakescall.cpp
     test_settingsrequest.cpp
     test_legacyrequest.cpp
+    test_masterstatus.cpp
     test_messageutils.cpp
     test_callvolume.cpp
     test_suspendvoter.cpp)
