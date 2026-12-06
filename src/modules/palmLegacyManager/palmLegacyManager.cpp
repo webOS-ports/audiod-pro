@@ -30,6 +30,7 @@
 #include "callMediaMute.h"
 #include "audioRouter.h"
 #include "main.h"
+#include "alsaUcm.h"
 
 #define PALM_AUDIO_SERVICE      "com.palm.audio"
 #define PORTS_AUDIO_SERVICE     "org.webosports.service.audio"
@@ -531,6 +532,18 @@ void PalmLegacyManager::initialize()
      * come up rather than taking the whole module down with it. */
     registerLegacyService(PALM_AUDIO_SERVICE, &mPalmHandle);
     registerLegacyService(PORTS_AUDIO_SERVICE, &mPortsHandle);
+
+    /* A mainline phone routes calls through its card's UCM profile, which
+     * PulseAudio does not see: audiod loads the card as bare ALSA sinks. */
+    std::string ucmCard;
+    std::unique_ptr<AlsaUcm> ucm = AlsaUcm::openManaged(ucmCard);
+    if (ucm)
+    {
+        mUcm.reset(new(std::nothrow) UcmRouter(std::move(ucm)));
+        PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "Call routing through the UCM profile of %s", ucmCard.c_str());
+        applyUcmRouting(mCallMode, effectiveRoute());
+    }
 
     /* Connected with PA_CONTEXT_NOFAIL so audiod starting before PulseAudio is
      * not fatal; paContextStateCb re-applies any live call once it is up. */
@@ -1195,8 +1208,38 @@ void PalmLegacyManager::routingUnref(RoutingRequest *req)
         delete req;
 }
 
+void PalmLegacyManager::applyUcmRouting(ECallMode mode, EPhoneRoute route)
+{
+    if (!mUcm)
+        return;
+
+    UcmRoute::Output output = UcmRoute::Output::Earpiece;
+    switch (route)
+    {
+        case ePhoneRoute_Speaker:    output = UcmRoute::Output::Speaker; break;
+        case ePhoneRoute_Headset:
+        case ePhoneRoute_HeadsetMic: output = UcmRoute::Output::Headphones; break;
+        default:                     output = UcmRoute::Output::Earpiece; break;
+    }
+    const bool headsetMic = (route == ePhoneRoute_HeadsetMic);
+
+    const UcmRoute::Plan plan = mUcm->plan(mode, output, headsetMic);
+    std::string devices;
+    for (const std::string &device : plan.devices)
+        devices += (devices.empty() ? "" : ", ") + device;
+
+    const bool ok = mUcm->apply(mode, output, headsetMic);
+    PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+        "UCM routing: mode=%d route=%d -> %s [%s]%s", (int) mode, (int) route,
+        plan.verb.c_str(), devices.c_str(), ok ? "" : " (incomplete)");
+}
+
 bool PalmLegacyManager::applyCallRouting(ECallMode mode, EPhoneRoute route)
 {
+    /* Not behind PulseAudio's readiness: the codec's routing is ALSA's, and a
+     * carrier call is heard without PulseAudio at all. */
+    applyUcmRouting(mode, route);
+
     if (!mPaReady || !mPaContext)
     {
         PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,

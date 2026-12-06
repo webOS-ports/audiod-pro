@@ -74,6 +74,12 @@ pkg_check_modules(PULSE_GLIB REQUIRED libpulse-mainloop-glib)
 include_directories(${PULSE_GLIB_INCLUDE_DIRS})
 webos_add_compiler_flags(ALL ${PULSE_GLIB_CFLAGS_OTHER})
 
+# ... and, on a mainline phone, through the card's ALSA UCM profile
+# (palmLegacyManager/ucmRoute.h).
+pkg_check_modules(ALSA REQUIRED alsa)
+include_directories(${ALSA_INCLUDE_DIRS})
+webos_add_compiler_flags(ALL ${ALSA_CFLAGS_OTHER})
+
 pkg_check_modules(LTTNG_UST lttng-ust)
 include_directories(${LTTNG_UST_INCLUDE_DIRS})
 webos_add_compiler_flags(ALL ${LTTNG_UST_CFLAGS_OTHER})
@@ -146,6 +152,8 @@ SET (modules_files
         src/modules/palmLegacyManager/voiceVolumeStream.cpp
         src/modules/palmLegacyManager/suspendVoter.cpp
         src/modules/palmLegacyManager/paStreamQuery.cpp
+        src/modules/palmLegacyManager/ucmRoute.cpp
+        src/modules/palmLegacyManager/alsaUcm.cpp
         src/modules/lunaEventSubscriber/lunaEventSubscriber.cpp
         src/modules/masterVolumeManager/OSEMasterVolumeManager.cpp
         src/modules/masterVolumeManager/volumeTarget.cpp
@@ -207,6 +215,7 @@ target_link_libraries(audiod     ${GLIB2_LDFLAGS}
                 ${URCU_BP_LDFLAGS}
                 ${PULSE_SIMPLE_LDFLAGS}
                 ${PULSE_GLIB_LDFLAGS}
+                ${ALSA_LDFLAGS}
                 pthread
                 rt
                 dl
@@ -229,6 +238,7 @@ target_link_libraries(audiod     ${GLIB2_LDFLAGS}
                 ${PULSE_LDFLAGS}
                 ${PULSE_SIMPLE_LDFLAGS}
                 ${PULSE_GLIB_LDFLAGS}
+                ${ALSA_LDFLAGS}
                 pthread
                 rt
                 dl
