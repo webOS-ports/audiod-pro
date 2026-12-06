@@ -20,6 +20,7 @@
 #define _PALM_LEGACY_MANAGER_H_
 
 #include <array>
+#include <memory>
 #include <list>
 #include <set>
 #include <string>
@@ -46,6 +47,7 @@
 #include "voiceVolumeStream.h"
 #include "suspendVoter.h"
 #include "paStreamQuery.h"
+#include "ucmRoute.h"
 
 /*
  * palmLegacyManager -- serves the Palm-era com.palm.audio API on top of audiod.
@@ -302,6 +304,11 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
          * suspendVoter.h. */
         SuspendVoter mSuspendVoter;
         PaStreamQuery mVoteQuery;
+
+        /* A mainline phone's call routing through its card's UCM profile
+         * (see ucmRoute.h); null where no card has one with a "Voice Call"
+         * verb, which is every Halium phone. */
+        std::unique_ptr<UcmRouter> mUcm;
         void *mSleepdWatch;
         LSMessageToken mSleepdIdentify;
         struct VoteTimer
@@ -434,6 +441,7 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
          * successful application. */
         void updateCallMode();
         bool applyCallRouting(ECallMode mode, EPhoneRoute route);
+        void applyUcmRouting(ECallMode mode, EPhoneRoute route);
 
         /* A video call goes on the loudspeaker unless a headset is there,
          * and back to the earpiece when the video stops: see VideoSpeaker.
