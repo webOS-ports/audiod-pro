@@ -81,9 +81,18 @@ namespace UcmRoute
     std::string verbFor(ECallMode mode, const std::vector<std::string> &verbs);
 
     //! The devices to have enabled in a verb that offers devices, for mode
-    //! and output; headsetMic is whether the jack has a microphone.
+    //! and output; headsetMic is whether the jack has a microphone, and
+    //! micMuted whether the call is muted: then no microphone at all during
+    //! a call, as a carrier call's microphone goes to the modem without
+    //! passing PulseAudio, where audiod's mute acts.
     std::vector<std::string> devicesFor(ECallMode mode, Output output, bool headsetMic,
-                                        const std::vector<std::string> &devices);
+                                        bool micMuted, const std::vector<std::string> &devices);
+
+    //! The gain, in dB, for a call volume (audiod's 0-100 in CallVolume's
+    //! levels): 0 dB at the top, where the profiles leave their outputs,
+    //! and 6 dB less a level down to -30 dB, which is quiet but never
+    //! silent. A level between is taken as its own share of the range.
+    double callVolumeDb(int volume);
 }
 
 /*
@@ -103,6 +112,11 @@ public:
     virtual bool setVerb(const std::string &verb) = 0;
     virtual bool enableDevice(const std::string &device) = 0;
     virtual bool disableDevice(const std::string &device) = 0;
+    //! The mixer control a device names as its PlaybackVolume in the
+    //! current verb, empty when it names none.
+    virtual std::string playbackVolume(const std::string &device) = 0;
+    //! Sets every channel of a mixer control to the step nearest gain dB.
+    virtual bool setVolumeDb(const std::string &control, double gain) = 0;
 };
 
 /*
@@ -118,10 +132,21 @@ public:
     explicit UcmRouter(std::unique_ptr<UcmBackend> backend);
 
     //! False when any step failed; the steps after it are still tried.
-    bool apply(ECallMode mode, UcmRoute::Output output, bool headsetMic);
+    bool apply(ECallMode mode, UcmRoute::Output output, bool headsetMic, bool micMuted);
+
+    /*
+     * A carrier call's volume, on the output device's PlaybackVolume
+     * control: the modem's audio reaches the codec without passing
+     * PulseAudio, so no stream volume can change it. Nothing outside a
+     * carrier call (a VoIP call is heard through PulseAudio). Call it after
+     * apply(): enabling the verb resets the controls. control is set to the
+     * control used; false when there is none or it could not be set.
+     */
+    bool applyCallVolume(ECallMode mode, UcmRoute::Output output, int volume,
+                         std::string &control);
 
     //! What apply() aims for, for logging and tests.
-    UcmRoute::Plan plan(ECallMode mode, UcmRoute::Output output, bool headsetMic);
+    UcmRoute::Plan plan(ECallMode mode, UcmRoute::Output output, bool headsetMic, bool micMuted);
 
 private:
     std::unique_ptr<UcmBackend> mBackend;

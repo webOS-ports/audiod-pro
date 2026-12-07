@@ -1223,15 +1223,31 @@ void PalmLegacyManager::applyUcmRouting(ECallMode mode, EPhoneRoute route)
     }
     const bool headsetMic = (route == ePhoneRoute_HeadsetMic);
 
-    const UcmRoute::Plan plan = mUcm->plan(mode, output, headsetMic);
+    const UcmRoute::Plan plan = mUcm->plan(mode, output, headsetMic, mMicMuted);
     std::string devices;
     for (const std::string &device : plan.devices)
         devices += (devices.empty() ? "" : ", ") + device;
 
-    const bool ok = mUcm->apply(mode, output, headsetMic);
+    const bool ok = mUcm->apply(mode, output, headsetMic, mMicMuted);
     PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
-        "UCM routing: mode=%d route=%d -> %s [%s]%s", (int) mode, (int) route,
-        plan.verb.c_str(), devices.c_str(), ok ? "" : " (incomplete)");
+        "UCM routing: mode=%d route=%d%s -> %s [%s]%s", (int) mode, (int) route,
+        mMicMuted ? " muted" : "", plan.verb.c_str(), devices.c_str(),
+        ok ? "" : " (incomplete)");
+
+    /* Enabling "Voice Call" put the outputs back at the profile's level. */
+    if (mode == eCallMode_Carrier)
+        applyUcmCallVolume(output, mCallVolume.volume(callVolumeRouteOf(route)));
+}
+
+bool PalmLegacyManager::applyUcmCallVolume(UcmRoute::Output output, int volume)
+{
+    std::string control;
+    if (!mUcm || !mUcm->applyCallVolume(eCallMode_Carrier, output, volume, control))
+        return false;
+    PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+        "Call volume %d (%.1f dB on %s)", volume, UcmRoute::callVolumeDb(volume),
+        control.c_str());
+    return true;
 }
 
 bool PalmLegacyManager::applyCallRouting(ECallMode mode, EPhoneRoute route)
@@ -2642,6 +2658,19 @@ void PalmLegacyManager::applyCallVolume()
 
     if (mCallMode == eCallMode_Carrier)
     {
+        /* A mainline phone: the modem's audio is the codec's, past
+         * PulseAudio, and its UCM profile names the output's volume. */
+        if (mUcm)
+        {
+            UcmRoute::Output output = UcmRoute::Output::Earpiece;
+            if (route == CallVolume::Route::Speaker)
+                output = UcmRoute::Output::Speaker;
+            else if (route == CallVolume::Route::Wired)
+                output = UcmRoute::Output::Headphones;
+            applyUcmCallVolume(output, volume);
+            return;
+        }
+
         if (!mPaReady || !mPaContext || mVoiceSink.empty())
         {
             PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
