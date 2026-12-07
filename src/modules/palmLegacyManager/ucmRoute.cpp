@@ -59,7 +59,7 @@ namespace UcmRoute
     }
 
     std::vector<std::string> devicesFor(ECallMode mode, Output output, bool headsetMic,
-                                        const std::vector<std::string> &devices)
+                                        bool micMuted, const std::vector<std::string> &devices)
     {
         std::vector<std::string> wanted;
 
@@ -83,6 +83,11 @@ namespace UcmRoute
         const char *in = has(devices, "Mic") ? "Mic" : "Handset";
         if (jack && headsetMic && has(devices, "Headset"))
             in = "Headset";
+        /* Muting a call is the microphone's: the far end stops hearing the
+         * phone, the phone still hears the far end. Outside a call the mute
+         * is no call's, and recording keeps its microphone. */
+        if (micMuted && mode != eCallMode_None)
+            return wanted;
         if (has(devices, in))
             wanted.push_back(in);
 
@@ -97,23 +102,25 @@ UcmRouter::UcmRouter(std::unique_ptr<UcmBackend> backend) :
         mVerbs = mBackend->verbs();
 }
 
-UcmRoute::Plan UcmRouter::plan(ECallMode mode, UcmRoute::Output output, bool headsetMic)
+UcmRoute::Plan UcmRouter::plan(ECallMode mode, UcmRoute::Output output, bool headsetMic,
+                               bool micMuted)
 {
     UcmRoute::Plan p;
     if (!mBackend)
         return p;
 
     p.verb = UcmRoute::verbFor(mode, mVerbs);
-    p.devices = UcmRoute::devicesFor(mode, output, headsetMic, mBackend->devices(p.verb));
+    p.devices = UcmRoute::devicesFor(mode, output, headsetMic, micMuted,
+                                     mBackend->devices(p.verb));
     return p;
 }
 
-bool UcmRouter::apply(ECallMode mode, UcmRoute::Output output, bool headsetMic)
+bool UcmRouter::apply(ECallMode mode, UcmRoute::Output output, bool headsetMic, bool micMuted)
 {
     if (!mBackend)
         return false;
 
-    const UcmRoute::Plan p = plan(mode, output, headsetMic);
+    const UcmRoute::Plan p = plan(mode, output, headsetMic, micMuted);
     bool ok = true;
 
     if (mBackend->verb() != p.verb && !mBackend->setVerb(p.verb))

@@ -81,9 +81,12 @@ namespace UcmRoute
     std::string verbFor(ECallMode mode, const std::vector<std::string> &verbs);
 
     //! The devices to have enabled in a verb that offers devices, for mode
-    //! and output; headsetMic is whether the jack has a microphone.
+    //! and output; headsetMic is whether the jack has a microphone, and
+    //! micMuted whether the call is muted: then no microphone at all during
+    //! a call, as a carrier call's microphone goes to the modem without
+    //! passing PulseAudio, where audiod's mute acts.
     std::vector<std::string> devicesFor(ECallMode mode, Output output, bool headsetMic,
-                                        const std::vector<std::string> &devices);
+                                        bool micMuted, const std::vector<std::string> &devices);
 }
 
 /*
@@ -118,10 +121,10 @@ public:
     explicit UcmRouter(std::unique_ptr<UcmBackend> backend);
 
     //! False when any step failed; the steps after it are still tried.
-    bool apply(ECallMode mode, UcmRoute::Output output, bool headsetMic);
+    bool apply(ECallMode mode, UcmRoute::Output output, bool headsetMic, bool micMuted);
 
     //! What apply() aims for, for logging and tests.
-    UcmRoute::Plan plan(ECallMode mode, UcmRoute::Output output, bool headsetMic);
+    UcmRoute::Plan plan(ECallMode mode, UcmRoute::Output output, bool headsetMic, bool micMuted);
 
 private:
     std::unique_ptr<UcmBackend> mBackend;

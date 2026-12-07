@@ -134,56 +134,87 @@ TEST(UcmRoute, ACarrierCallIsOnTheVoiceCallVerb)
 TEST(UcmRoute, TheRoutePicksTheOutputAndMicrophone)
 {
     using D = std::vector<std::string>;
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, false, PPP_DEVICES),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, false, false, PPP_DEVICES),
               (D{"Earpiece", "Mic"}));
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Voip, Output::Speaker, false, PPP_DEVICES),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Voip, Output::Speaker, false, false, PPP_DEVICES),
               (D{"Speaker", "Mic"}));
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Voip, Output::Headphones, false, PPP_DEVICES),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Voip, Output::Headphones, false, false, PPP_DEVICES),
               (D{"Headphones", "Mic"}));
     // A plug with a microphone takes over from the phone's.
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Headphones, true, PPP_DEVICES),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Headphones, true, false, PPP_DEVICES),
               (D{"Headphones", "Headset"}));
     // ... and only with the plug: a headset microphone with the earpiece is
     // not a route audiod has.
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, true, PPP_DEVICES),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, true, false, PPP_DEVICES),
               (D{"Earpiece", "Mic"}));
 }
 
 TEST(UcmRoute, OutsideACallTheEarpieceIsNotUsed)
 {
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_None, Output::Earpiece, false, PPP_DEVICES),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_None, Output::Earpiece, false, false, PPP_DEVICES),
               (std::vector<std::string>{"Speaker", "Mic"}));
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_None, Output::Headphones, false, PPP_DEVICES),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_None, Output::Headphones, false, false, PPP_DEVICES),
               (std::vector<std::string>{"Headphones", "Mic"}));
 }
 
 TEST(UcmRoute, AMissingDeviceFallsBackToTheLoudspeaker)
 {
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, false, {"Speaker", "Mic"}),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, false, false, {"Speaker", "Mic"}),
               (std::vector<std::string>{"Speaker", "Mic"}));
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Headphones, true, {"Speaker"}),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Headphones, true, false, {"Speaker"}),
               (std::vector<std::string>{"Speaker"}));
-    EXPECT_TRUE(UcmRoute::devicesFor(eCallMode_Voip, Output::Earpiece, false, {}).empty());
+    EXPECT_TRUE(UcmRoute::devicesFor(eCallMode_Voip, Output::Earpiece, false, false, {}).empty());
 }
 
 TEST(UcmRoute, TheNexus4sMicrophoneIsItsHandset)
 {
     // apq8064-tabla-snd-card: no "Mic", the built-in microphone is "Handset".
     const std::vector<std::string> mako = {"Earpiece", "Speaker", "Headphones", "Headset", "Handset"};
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, false, mako),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, false, false, mako),
               (std::vector<std::string>{"Earpiece", "Handset"}));
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Headphones, true, mako),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Headphones, true, false, mako),
               (std::vector<std::string>{"Headphones", "Headset"}));
     // "Mic" wins where a profile has both.
-    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Voip, Output::Speaker, false, {"Speaker", "Handset", "Mic"}),
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Voip, Output::Speaker, false, false, {"Speaker", "Handset", "Mic"}),
               (std::vector<std::string>{"Speaker", "Mic"}));
+}
+
+TEST(UcmRoute, AMutedCallHasNoMicrophone)
+{
+    using D = std::vector<std::string>;
+    // A carrier call's microphone goes to the modem, past PulseAudio.
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Earpiece, false, true, PPP_DEVICES),
+              (D{"Earpiece"}));
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Voip, Output::Speaker, false, true, PPP_DEVICES),
+              (D{"Speaker"}));
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_Carrier, Output::Headphones, true, true, PPP_DEVICES),
+              (D{"Headphones"}));
+    // Outside a call a leftover mute takes nothing away.
+    EXPECT_EQ(UcmRoute::devicesFor(eCallMode_None, Output::Speaker, false, true, PPP_DEVICES),
+              (D{"Speaker", "Mic"}));
+}
+
+TEST(UcmRouter, MutingACallDisablesTheMicrophoneOnly)
+{
+    FakeUcm::State s;
+    UcmRouter r = router(s);
+    ASSERT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false, false));
+
+    s.log.clear();
+    EXPECT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false, true));
+    EXPECT_EQ(s.log, (std::vector<std::string>{"disable Mic"}));
+    EXPECT_EQ(s.verb, "Voice Call");
+
+    s.log.clear();
+    EXPECT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false, false));
+    EXPECT_EQ(s.log, (std::vector<std::string>{"enable Mic"}));
 }
 
 TEST(UcmRouter, StartupSetsHiFiOnTheLoudspeaker)
 {
     FakeUcm::State s;
     UcmRouter r = router(s);
-    EXPECT_TRUE(r.apply(eCallMode_None, Output::Speaker, false));
+    EXPECT_TRUE(r.apply(eCallMode_None, Output::Speaker, false, false));
     EXPECT_EQ(s.verb, "HiFi");
     EXPECT_EQ(s.enabled, (std::vector<std::string>{"Speaker", "Mic"}));
     EXPECT_EQ(s.log, (std::vector<std::string>{"verb HiFi", "enable Speaker", "enable Mic"}));
@@ -193,15 +224,15 @@ TEST(UcmRouter, ACarrierCallAndBack)
 {
     FakeUcm::State s;
     UcmRouter r = router(s);
-    ASSERT_TRUE(r.apply(eCallMode_None, Output::Speaker, false));
+    ASSERT_TRUE(r.apply(eCallMode_None, Output::Speaker, false, false));
 
     s.log.clear();
-    EXPECT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false));
+    EXPECT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false, false));
     EXPECT_EQ(s.verb, "Voice Call");
     EXPECT_EQ(s.enabled, (std::vector<std::string>{"Earpiece", "Mic"}));
     EXPECT_EQ(s.log, (std::vector<std::string>{"verb Voice Call", "enable Earpiece", "enable Mic"}));
 
-    EXPECT_TRUE(r.apply(eCallMode_None, Output::Speaker, false));
+    EXPECT_TRUE(r.apply(eCallMode_None, Output::Speaker, false, false));
     EXPECT_EQ(s.verb, "HiFi");
     EXPECT_EQ(s.enabled, (std::vector<std::string>{"Speaker", "Mic"}));
 }
@@ -210,10 +241,10 @@ TEST(UcmRouter, SpeakerphoneSwapsTheOutputOnly)
 {
     FakeUcm::State s;
     UcmRouter r = router(s);
-    ASSERT_TRUE(r.apply(eCallMode_Voip, Output::Earpiece, false));
+    ASSERT_TRUE(r.apply(eCallMode_Voip, Output::Earpiece, false, false));
 
     s.log.clear();
-    EXPECT_TRUE(r.apply(eCallMode_Voip, Output::Speaker, false));
+    EXPECT_TRUE(r.apply(eCallMode_Voip, Output::Speaker, false, false));
     // The earpiece goes before the speaker comes: they conflict.
     EXPECT_EQ(s.log, (std::vector<std::string>{"disable Earpiece", "enable Speaker"}));
     EXPECT_EQ(s.verb, "HiFi");
@@ -226,10 +257,10 @@ TEST(UcmRouter, NothingChangesNothingIsTouched)
 {
     FakeUcm::State s;
     UcmRouter r = router(s);
-    ASSERT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false));
+    ASSERT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false, false));
 
     s.log.clear();
-    EXPECT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false));
+    EXPECT_TRUE(r.apply(eCallMode_Carrier, Output::Earpiece, false, false));
     EXPECT_TRUE(s.log.empty());
 }
 
@@ -237,11 +268,11 @@ TEST(UcmRouter, AFailedVerbLeavesTheDevicesAlone)
 {
     FakeUcm::State s;
     UcmRouter r = router(s);
-    ASSERT_TRUE(r.apply(eCallMode_None, Output::Speaker, false));
+    ASSERT_TRUE(r.apply(eCallMode_None, Output::Speaker, false, false));
 
     s.failOn = "verb Voice Call";
     s.log.clear();
-    EXPECT_FALSE(r.apply(eCallMode_Carrier, Output::Earpiece, false));
+    EXPECT_FALSE(r.apply(eCallMode_Carrier, Output::Earpiece, false, false));
     EXPECT_EQ(s.log, (std::vector<std::string>{"verb Voice Call"}));
     EXPECT_EQ(s.verb, "HiFi");
     EXPECT_EQ(s.enabled, (std::vector<std::string>{"Speaker", "Mic"}));
@@ -252,7 +283,7 @@ TEST(UcmRouter, AFailedDeviceIsReportedAndTheRestStillDone)
     FakeUcm::State s;
     s.failOn = "enable Earpiece";
     UcmRouter r = router(s);
-    EXPECT_FALSE(r.apply(eCallMode_Carrier, Output::Earpiece, false));
+    EXPECT_FALSE(r.apply(eCallMode_Carrier, Output::Earpiece, false, false));
     EXPECT_EQ(s.verb, "Voice Call");
     EXPECT_EQ(s.enabled, (std::vector<std::string>{"Mic"}));
 }
@@ -260,17 +291,17 @@ TEST(UcmRouter, AFailedDeviceIsReportedAndTheRestStillDone)
 TEST(UcmRouter, WithoutABackendNothingHappens)
 {
     UcmRouter r{nullptr};
-    EXPECT_FALSE(r.apply(eCallMode_Carrier, Output::Earpiece, false));
-    EXPECT_TRUE(r.plan(eCallMode_Carrier, Output::Earpiece, false).verb.empty());
+    EXPECT_FALSE(r.apply(eCallMode_Carrier, Output::Earpiece, false, false));
+    EXPECT_TRUE(r.plan(eCallMode_Carrier, Output::Earpiece, false, false).verb.empty());
 }
 
 TEST(UcmRouter, ThePlanIsWhatIsApplied)
 {
     FakeUcm::State s;
     UcmRouter r = router(s);
-    const UcmRoute::Plan p = r.plan(eCallMode_Carrier, Output::Headphones, true);
+    const UcmRoute::Plan p = r.plan(eCallMode_Carrier, Output::Headphones, true, false);
     EXPECT_EQ(p, (UcmRoute::Plan{"Voice Call", {"Headphones", "Headset"}}));
-    ASSERT_TRUE(r.apply(eCallMode_Carrier, Output::Headphones, true));
+    ASSERT_TRUE(r.apply(eCallMode_Carrier, Output::Headphones, true, false));
     EXPECT_EQ(s.verb, p.verb);
     EXPECT_EQ(s.enabled, p.devices);
 }

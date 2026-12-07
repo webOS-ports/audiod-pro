@@ -1223,15 +1223,16 @@ void PalmLegacyManager::applyUcmRouting(ECallMode mode, EPhoneRoute route)
     }
     const bool headsetMic = (route == ePhoneRoute_HeadsetMic);
 
-    const UcmRoute::Plan plan = mUcm->plan(mode, output, headsetMic);
+    const UcmRoute::Plan plan = mUcm->plan(mode, output, headsetMic, mMicMuted);
     std::string devices;
     for (const std::string &device : plan.devices)
         devices += (devices.empty() ? "" : ", ") + device;
 
-    const bool ok = mUcm->apply(mode, output, headsetMic);
+    const bool ok = mUcm->apply(mode, output, headsetMic, mMicMuted);
     PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
-        "UCM routing: mode=%d route=%d -> %s [%s]%s", (int) mode, (int) route,
-        plan.verb.c_str(), devices.c_str(), ok ? "" : " (incomplete)");
+        "UCM routing: mode=%d route=%d%s -> %s [%s]%s", (int) mode, (int) route,
+        mMicMuted ? " muted" : "", plan.verb.c_str(), devices.c_str(),
+        ok ? "" : " (incomplete)");
 }
 
 bool PalmLegacyManager::applyCallRouting(ECallMode mode, EPhoneRoute route)
