@@ -39,7 +39,7 @@ std::unique_ptr<AlsaUcm> AlsaUcm::openManaged(std::string &card)
             continue;
         }
 
-        std::unique_ptr<AlsaUcm> ucm(new AlsaUcm(mgr));
+        std::unique_ptr<AlsaUcm> ucm(new AlsaUcm(mgr, name));
         if (UcmRoute::managed(ucm->verbs()))
         {
             card = name;
@@ -50,8 +50,9 @@ std::unique_ptr<AlsaUcm> AlsaUcm::openManaged(std::string &card)
     return nullptr;
 }
 
-AlsaUcm::AlsaUcm(snd_use_case_mgr_t *mgr) :
-    mMgr(mgr)
+AlsaUcm::AlsaUcm(snd_use_case_mgr_t *mgr, const std::string &card) :
+    mMgr(mgr),
+    mCard(card)
 {
 }
 
@@ -130,4 +131,63 @@ bool AlsaUcm::enableDevice(const std::string &device)
 bool AlsaUcm::disableDevice(const std::string &device)
 {
     return set("_disdev", device);
+}
+
+std::string AlsaUcm::playbackVolume(const std::string &device)
+{
+    std::string control;
+    const char *value = nullptr;
+    const std::string identifier = "PlaybackVolume/" + device;
+    if (snd_use_case_get(mMgr, identifier.c_str(), &value) >= 0 && value)
+        control = value;
+    free(const_cast<char *>(value));
+    return control;
+}
+
+bool AlsaUcm::setVolumeDb(const std::string &control, double gain)
+{
+    snd_ctl_t *ctl = nullptr;
+    int err = snd_ctl_open(&ctl, mCard.c_str(), 0);
+    if (err < 0)
+    {
+        PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "Could not open %s for its volume: %s", mCard.c_str(), snd_strerror(err));
+        return false;
+    }
+
+    snd_ctl_elem_id_t *id = nullptr;
+    snd_ctl_elem_info_t *info = nullptr;
+    snd_ctl_elem_value_t *value = nullptr;
+    snd_ctl_elem_id_alloca(&id);
+    snd_ctl_elem_info_alloca(&info);
+    snd_ctl_elem_value_alloca(&value);
+
+    snd_ctl_elem_id_set_interface(id, SND_CTL_ELEM_IFACE_MIXER);
+    snd_ctl_elem_id_set_name(id, control.c_str());
+    snd_ctl_elem_info_set_id(info, id);
+
+    /* Rounded towards the louder step, so the top level reaches 0 dB on a
+     * control whose steps do not land on it exactly. */
+    long step = 0;
+    err = snd_ctl_elem_info(ctl, info);
+    if (err >= 0)
+        err = snd_ctl_convert_from_dB(ctl, id, static_cast<long>(gain * 100.0), &step, 1);
+    if (err >= 0)
+    {
+        snd_ctl_elem_value_set_id(value, id);
+        const unsigned int channels = snd_ctl_elem_info_get_count(info);
+        for (unsigned int i = 0; i < channels; i++)
+            snd_ctl_elem_value_set_integer(value, i, step);
+        err = snd_ctl_elem_write(ctl, value);
+    }
+    snd_ctl_close(ctl);
+
+    if (err < 0)
+    {
+        PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "Could not set %s on %s to %.1f dB: %s", control.c_str(), mCard.c_str(),
+            gain, snd_strerror(err));
+        return false;
+    }
+    return true;
 }

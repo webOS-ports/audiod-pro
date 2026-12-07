@@ -442,6 +442,8 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
         void updateCallMode();
         bool applyCallRouting(ECallMode mode, EPhoneRoute route);
         void applyUcmRouting(ECallMode mode, EPhoneRoute route);
+        //! A carrier call's volume on the UCM output's own control.
+        bool applyUcmCallVolume(UcmRoute::Output output, int volume);
 
         /* A video call goes on the loudspeaker unless a headset is there,
          * and back to the earpiece when the video stops: see VideoSpeaker.

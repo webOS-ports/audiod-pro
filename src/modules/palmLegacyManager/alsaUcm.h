@@ -50,9 +50,11 @@ public:
     bool setVerb(const std::string &verb) override;
     bool enableDevice(const std::string &device) override;
     bool disableDevice(const std::string &device) override;
+    std::string playbackVolume(const std::string &device) override;
+    bool setVolumeDb(const std::string &control, double gain) override;
 
 private:
-    explicit AlsaUcm(snd_use_case_mgr_t *mgr);
+    AlsaUcm(snd_use_case_mgr_t *mgr, const std::string &card);
 
     //! An identifier's list, every step-th entry (verbs and devices come
     //! as name/comment pairs, enabled devices as names alone).
@@ -60,6 +62,10 @@ private:
     bool set(const char *identifier, const std::string &value);
 
     snd_use_case_mgr_t *mMgr;
+    //! "hw:N": the profile names the card's own controls, not the
+    //! default device's remapped ones (rt5640's "HP Playback Volume" is
+    //! "Headphone Playback Volume" there).
+    std::string mCard;
 };
 
 #endif // _ALSA_UCM_H

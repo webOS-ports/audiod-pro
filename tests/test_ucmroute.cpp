@@ -56,6 +56,11 @@ public:
         std::vector<std::string> enabled;
         std::vector<std::string> log;
         std::string failOn;
+        // The PinePhone Pro's PlaybackVolume per output, as its profile names them.
+        std::map<std::string, std::string> volumes = {
+            {"Earpiece", "Speaker Playback Volume"}, {"Speaker", "HP Playback Volume"},
+            {"Headphones", "HP Playback Volume"}};
+        std::map<std::string, double> gains;
     };
 
     explicit FakeUcm(State &state) : s(state) {}
@@ -99,6 +104,21 @@ public:
         if (s.failOn == "disable " + device)
             return false;
         s.enabled.erase(std::remove(s.enabled.begin(), s.enabled.end(), device), s.enabled.end());
+        return true;
+    }
+
+    std::string playbackVolume(const std::string &device) override
+    {
+        auto it = s.volumes.find(device);
+        return it == s.volumes.end() ? std::string() : it->second;
+    }
+
+    bool setVolumeDb(const std::string &control, double gain) override
+    {
+        s.log.push_back("volume " + control);
+        if (s.failOn == "volume " + control)
+            return false;
+        s.gains[control] = gain;
         return true;
     }
 
@@ -307,3 +327,58 @@ TEST(UcmRouter, ThePlanIsWhatIsApplied)
 }
 
 } // namespace
+
+TEST(UcmRoute, CallVolumeLevelsAreSixDecibelsApart)
+{
+    EXPECT_DOUBLE_EQ(UcmRoute::callVolumeDb(100), 0.0);
+    EXPECT_DOUBLE_EQ(UcmRoute::callVolumeDb(80), -6.0);
+    EXPECT_DOUBLE_EQ(UcmRoute::callVolumeDb(20), -24.0);
+    // The quietest level is quiet, not silent.
+    EXPECT_DOUBLE_EQ(UcmRoute::callVolumeDb(0), -30.0);
+    // Out of range is held at the ends, never louder than the profile's level.
+    EXPECT_DOUBLE_EQ(UcmRoute::callVolumeDb(150), 0.0);
+    EXPECT_DOUBLE_EQ(UcmRoute::callVolumeDb(-5), -30.0);
+}
+
+TEST(UcmRouter, ACarrierCallsVolumeGoesOnItsOutputsControl)
+{
+    FakeUcm::State s;
+    UcmRouter r = router(s);
+    ASSERT_TRUE(r.apply(eCallMode_Carrier, Output::Speaker, false, false));
+
+    std::string control;
+    EXPECT_TRUE(r.applyCallVolume(eCallMode_Carrier, Output::Speaker, 60, control));
+    EXPECT_EQ(control, "HP Playback Volume");
+    EXPECT_DOUBLE_EQ(s.gains["HP Playback Volume"], -12.0);
+
+    EXPECT_TRUE(r.applyCallVolume(eCallMode_Carrier, Output::Earpiece, 100, control));
+    EXPECT_EQ(control, "Speaker Playback Volume");
+    EXPECT_DOUBLE_EQ(s.gains["Speaker Playback Volume"], 0.0);
+}
+
+TEST(UcmRouter, OnlyACarrierCallsVolumeIsTheCodecs)
+{
+    FakeUcm::State s;
+    UcmRouter r = router(s);
+    std::string control = "stale";
+    // A VoIP call is heard through PulseAudio, which has its own volume;
+    // outside a call the profile's level stays for ringtones and media.
+    EXPECT_FALSE(r.applyCallVolume(eCallMode_Voip, Output::Speaker, 20, control));
+    EXPECT_FALSE(r.applyCallVolume(eCallMode_None, Output::Speaker, 20, control));
+    EXPECT_TRUE(control.empty());
+    EXPECT_TRUE(s.gains.empty());
+}
+
+TEST(UcmRouter, AnOutputWithoutAVolumeControlIsLeftAlone)
+{
+    FakeUcm::State s;
+    s.volumes.erase("Speaker");
+    UcmRouter r = router(s);
+    std::string control;
+    EXPECT_FALSE(r.applyCallVolume(eCallMode_Carrier, Output::Speaker, 40, control));
+    EXPECT_TRUE(control.empty());
+    EXPECT_TRUE(s.gains.empty());
+
+    s.failOn = "volume Speaker Playback Volume";
+    EXPECT_FALSE(r.applyCallVolume(eCallMode_Carrier, Output::Earpiece, 40, control));
+}

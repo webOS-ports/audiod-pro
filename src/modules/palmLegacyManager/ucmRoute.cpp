@@ -95,6 +95,19 @@ namespace UcmRoute
     }
 }
 
+namespace UcmRoute
+{
+    double callVolumeDb(int volume)
+    {
+        if (volume < 0)
+            volume = 0;
+        if (volume > 100)
+            volume = 100;
+        /* 100 -> 0 dB, 80 -> -6, ... 0 -> -30. */
+        return (volume - 100) * 0.3;
+    }
+}
+
 UcmRouter::UcmRouter(std::unique_ptr<UcmBackend> backend) :
     mBackend(std::move(backend))
 {
@@ -113,6 +126,25 @@ UcmRoute::Plan UcmRouter::plan(ECallMode mode, UcmRoute::Output output, bool hea
     p.devices = UcmRoute::devicesFor(mode, output, headsetMic, micMuted,
                                      mBackend->devices(p.verb));
     return p;
+}
+
+bool UcmRouter::applyCallVolume(ECallMode mode, UcmRoute::Output output, int volume,
+                                std::string &control)
+{
+    control.clear();
+    if (!mBackend || mode != eCallMode_Carrier)
+        return false;
+
+    /* The output the plan enables comes first in its devices; with the mute
+     * or the headset's microphone it is still the first. */
+    const UcmRoute::Plan p = plan(mode, output, false, false);
+    if (p.devices.empty())
+        return false;
+
+    control = mBackend->playbackVolume(p.devices.front());
+    if (control.empty())
+        return false;
+    return mBackend->setVolumeDb(control, UcmRoute::callVolumeDb(volume));
 }
 
 bool UcmRouter::apply(ECallMode mode, UcmRoute::Output output, bool headsetMic, bool micMuted)
