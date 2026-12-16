@@ -142,6 +142,8 @@ SET (modules_files
         src/modules/palmLegacyManager/videoSpeaker.cpp
         src/modules/palmLegacyManager/btCall.cpp
         src/modules/palmLegacyManager/hfpAgent.cpp
+        src/modules/palmLegacyManager/callModems.cpp
+        src/modules/palmLegacyManager/modemCallWatcher.cpp
         src/modules/palmLegacyManager/usbRing.cpp
         src/modules/palmLegacyManager/btRing.cpp
         src/modules/palmLegacyManager/voipRoute.cpp

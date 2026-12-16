@@ -43,6 +43,7 @@
 #include "videoSpeaker.h"
 #include "btCall.h"
 #include "hfpAgent.h"
+#include "modemCallWatcher.h"
 #include "callVolume.h"
 #include "voiceVolumeStream.h"
 #include "suspendVoter.h"
@@ -154,6 +155,7 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
         ECallMode mAppliedCallMode;
         EPhoneRoute mAppliedRoute;
         bool mAppliedRing;      //!< speakerWanted() as last applied
+        int mAppliedSlot;       //!< callSlot() as last applied
         /* Who has reported which calls; mCallMode follows from it. */
         CallState mCallState;
         /* Whether a ringtone, an alarm or an alert is playing, and music:
@@ -218,6 +220,9 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
          * whether the call belongs on the headset. */
         BtCall mBtCall;
         HfpAgent *mHfpAgent;
+        /* Which SIM a cellular call is on, from oFono: a dual-SIM phone's
+         * card has a call profile per SIM (voice session), see callModems.h. */
+        ModemCallWatcher *mModemCalls;
         /* Whether a headset connecting during a call takes it: Bluetooth
          * Settings' "Headset takes calls", kept in settingsservice as
          * sound/bluetoothHeadsetTakesCall, the way the master volume keeps
@@ -350,6 +355,7 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
             ECallMode mode;
             EPhoneRoute route;
             bool ring;      //!< RingState::speakerWanted(): the jack gets the loudspeaker too
+            int slot;       //!< callSlot(): the SIM the carrier call is on, -1 unknown
             int refs;
         };
 
@@ -440,6 +446,8 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
          * when neither the mode nor the route has changed since the last
          * successful application. */
         void updateCallMode();
+        //! The SIM slot of the cellular call, -1 when not known.
+        int callSlot() const;
         bool applyCallRouting(ECallMode mode, EPhoneRoute route);
         void applyUcmRouting(ECallMode mode, EPhoneRoute route);
         //! A carrier call's volume on the UCM output's own control.
