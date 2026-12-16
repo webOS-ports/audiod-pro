@@ -23,6 +23,7 @@
 #include <utility>
 
 #include "palmLegacyManager.h"
+#include "callModems.h"
 #include "settingsRequest.h"
 #include "legacyRequest.h"
 #include "masterStatus.h"
@@ -89,6 +90,7 @@ PalmLegacyManager::PalmLegacyManager(ModuleConfig* const pConfObj) :
     mAppliedCallMode(eCallMode_None),
     mAppliedRoute(ePhoneRoute_Earpiece),
     mAppliedRing(false),
+    mAppliedSlot(-1),
     mPhoneMuted(false),
     mMicMuted(false),
     mHac(false),
@@ -104,6 +106,7 @@ PalmLegacyManager::PalmLegacyManager(ModuleConfig* const pConfObj) :
     mBtAudioName(""),
     mUsbAudioSink(""),
     mHfpAgent(nullptr),
+    mModemCalls(nullptr),
     mHeadsetTakesCall(true),
     mAlertsOnSpeaker(false),
     mRingtoneVolume(100),   // the policy config's currentVolume for pringtones
@@ -563,6 +566,24 @@ void PalmLegacyManager::initialize()
         PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
             "Could not start the hands-free audio agent; calls stay off Bluetooth headsets");
 
+    /* Which SIM a cellular call is on: the card's call profile follows it.
+     * A change during a call (oFono reporting the call after the phone app
+     * did) routes the call again. */
+    mModemCalls = new(std::nothrow) ModemCallWatcher([this] {
+        PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "Cellular call on SIM slot %d", callSlot());
+        if (mCallMode == eCallMode_Carrier)
+            updateCallMode();
+    }, [](bool error, const std::string &message) {
+        if (error)
+            PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT, "%s", message.c_str());
+        else
+            PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT, "%s", message.c_str());
+    });
+    if (!mModemCalls || !mModemCalls->start())
+        PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "Could not follow oFono's calls; calls use the first SIM's voice session");
+
     /* Mirror the master volume so the root category can serve it without
      * caching a number of its own. */
     subscribeMasterVolume();
@@ -637,6 +658,13 @@ void PalmLegacyManager::deInitialize()
         mHfpAgent->stop();
         delete mHfpAgent;
         mHfpAgent = nullptr;
+    }
+
+    if (mModemCalls)
+    {
+        mModemCalls->stop();
+        delete mModemCalls;
+        mModemCalls = nullptr;
     }
 
     if (mPalmLegacyManager)
@@ -926,6 +954,7 @@ void PalmLegacyManager::paContextStateCb(pa_context *c, void *userdata)
                 self->mAppliedCallMode = self->mCallMode;
                 self->mAppliedRoute = self->effectiveRoute();
                 self->mAppliedRing = self->mRingState.speakerWanted(self->mRingerOn);
+                self->mAppliedSlot = self->callSlot();
             }
 
             /* Follow the jack from here on. Port availability changes arrive
@@ -1264,7 +1293,8 @@ bool PalmLegacyManager::applyCallRouting(ECallMode mode, EPhoneRoute route)
     }
 
     RoutingRequest *req = new(std::nothrow) RoutingRequest{this, mode, route,
-                                                           mRingState.speakerWanted(mRingerOn), 1};
+                                                           mRingState.speakerWanted(mRingerOn),
+                                                           callSlot(), 1};
     if (!req)
         return false;
 
@@ -1305,8 +1335,8 @@ void PalmLegacyManager::paCardInfoCb(pa_context *c, const pa_card_info *info, in
     if (!info)
         return;
 
-    const pa_card_profile_info2 *voiceCall = nullptr;
     const pa_card_profile_info2 *highest = nullptr;
+    std::vector<std::string> available;
 
     for (uint32_t i = 0; i < info->n_profiles; i++)
     {
@@ -1316,26 +1346,24 @@ void PalmLegacyManager::paCardInfoCb(pa_context *c, const pa_card_info *info, in
 
         if (!highest || p->priority > highest->priority)
             highest = p;
-
-        /* Dual-SIM devices expose one voicecall profile per modem mode; prefer
-         * the explicit mode-1 variant when present, as the Palm-era audiod did,
-         * and otherwise take the first plainly-named one. */
-        const bool isModeOne = (0 == strcasecmp(p->name, "voicecall-voicemmode1"));
-        const bool isPlain = (0 == strcasecmp(p->name, "voicecall") ||
-                              0 == strcasecmp(p->name, "voice call") ||
-                              0 == strcasecmp(p->name, "Voice Call"));
-        if (isModeOne || (!voiceCall && isPlain))
-            voiceCall = p;
+        available.push_back(p->name);
     }
 
-    if (!voiceCall)
+    /* Dual-SIM devices expose one voicecall profile per modem mode (voice
+     * session); the call's own SIM's, or the mode-1 variant as the Palm-era
+     * audiod did, or the first plainly-named one. See callModems.h. */
+    const std::string voiceCall = chooseVoiceCallProfile(available, req->slot);
+    if (voiceCall.empty())
         return;     /* Not the modem card. */
 
+    const char *active = info->active_profile2 ? info->active_profile2->name : "";
     const char *profileToSet = nullptr;
 
-    if (req->mode == eCallMode_Carrier && info->active_profile2 != voiceCall)
-        profileToSet = voiceCall->name;
-    else if (req->mode != eCallMode_Carrier && info->active_profile2 == voiceCall && highest)
+    if (req->mode == eCallMode_Carrier && voiceCall != active)
+        profileToSet = voiceCall.c_str();
+    /* Whichever call profile is on, not only the one this call would pick:
+     * another SIM's, or one a previous audiod or a test left behind. */
+    else if (req->mode != eCallMode_Carrier && isVoiceCallProfile(active) && highest)
         profileToSet = highest->name;
 
     if (profileToSet)
@@ -2475,6 +2503,11 @@ void PalmLegacyManager::sendMediaKey(const char *keyEvent)
     }
 }
 
+int PalmLegacyManager::callSlot() const
+{
+    return mModemCalls ? mModemCalls->slot() : -1;
+}
+
 void PalmLegacyManager::updateCallMode()
 {
     followVideo();
@@ -2509,7 +2542,8 @@ void PalmLegacyManager::updateCallMode()
      * what they see (the jack, a call starting with the speaker already on)
      * is not. */
     if (mCallMode == mAppliedCallMode && route == mAppliedRoute &&
-        mRingState.speakerWanted(mRingerOn) == mAppliedRing)
+        mRingState.speakerWanted(mRingerOn) == mAppliedRing &&
+        (mCallMode != eCallMode_Carrier || callSlot() == mAppliedSlot))
     {
         PM_LOG_DEBUG("updateCallMode: mode %d / route %d unchanged, nothing to apply",
             (int) mCallMode, (int) route);
@@ -2522,6 +2556,7 @@ void PalmLegacyManager::updateCallMode()
         mAppliedCallMode = mCallMode;
         mAppliedRoute = route;
         mAppliedRing = mRingState.speakerWanted(mRingerOn);
+        mAppliedSlot = callSlot();
     }
     else
     {

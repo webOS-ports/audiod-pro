@@ -40,7 +40,9 @@
 # staying on the loudspeaker with a Bluetooth headset (btRing), a VoIP call
 # played under the master volume rather than through it (voipRoute), and
 # audiod's vote on suspending (suspendVoter), and a mainline phone's call
-# routing through its card's UCM profile (ucmRoute).
+# routing through its card's UCM profile (ucmRoute), and which SIM a
+# cellular call is on and the call profile that goes with it (callModems),
+# followed from oFono on a private bus (modemCallWatcher).
 
 find_package(GTest REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -62,6 +64,8 @@ add_executable(audiod-tests
     ${CMAKE_SOURCE_DIR}/src/modules/audioRouter/outputChoice.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/btCall.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/hfpAgent.cpp
+    ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/callModems.cpp
+    ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/modemCallWatcher.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/usbRing.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/btRing.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/voipRoute.cpp
@@ -89,6 +93,8 @@ add_executable(audiod-tests
     test_outputchoice.cpp
     test_btcall.cpp
     test_hfpagent.cpp
+    test_callmodems.cpp
+    test_modemcallwatcher.cpp
     test_classroute.cpp
     test_usbring.cpp
     test_btring.cpp
