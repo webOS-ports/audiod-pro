@@ -243,6 +243,21 @@ void SuspendVoter::release()
 
 void SuspendVoter::resume()
 {
+    /* The attempt is over while this was still looking at the streams (the
+     * looks take up to kSamples * kSampleGapMs): another client refused it,
+     * as luna-displaymanager does when the display has just come on. sleepd
+     * is not waiting for an answer any more, and an ACK now would hold the
+     * audio for an attempt whose resume has already been - nothing would
+     * play until the hold limit. */
+    if (mVoting)
+    {
+        mVoting = false;
+        mHost.cancelQuery();
+        mHost.stopTimer(Timer::NextSample);
+        mHost.stopTimer(Timer::Deadline);
+        mHost.log(false, std::string("sleepd resumed before '") + roundName() +
+                         "' was answered: not answering, audio left alone");
+    }
     release();
 }
 
