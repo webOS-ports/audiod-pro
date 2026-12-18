@@ -45,6 +45,8 @@
 #include "hfpAgent.h"
 #include "modemCallWatcher.h"
 #include "callVolume.h"
+#include "callGain.h"
+#include "alsaControl.h"
 #include "voiceVolumeStream.h"
 #include "suspendVoter.h"
 #include "paStreamQuery.h"
@@ -314,6 +316,11 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
          * (see ucmRoute.h); null where no card has one with a "Voice Call"
          * verb, which is every Halium phone. */
         std::unique_ptr<UcmRouter> mUcm;
+
+        //! A Halium phone whose layer names the earpiece's gain control:
+        //! the call volume on the earpiece is written to it (CallGain).
+        std::optional<CallGain> mCallGain;
+        std::unique_ptr<AlsaControl> mCallGainControl;
         void *mSleepdWatch;
         LSMessageToken mSleepdIdentify;
         struct VoteTimer
@@ -452,6 +459,11 @@ class PalmLegacyManager : public ModuleInterface, private HfpAgent::Listener,
         void applyUcmRouting(ECallMode mode, EPhoneRoute route);
         //! A carrier call's volume on the UCM output's own control.
         bool applyUcmCallVolume(UcmRoute::Output output, int volume);
+        void openCallGain();
+        //! Whether the earpiece's gain control carries this call's volume;
+        //! written to it if so.
+        bool applyCallGain(CallVolume::Route route, int volume);
+        void callGainChanged(long value);
 
         /* A video call goes on the loudspeaker unless a headset is there,
          * and back to the earpiece when the video stops: see VideoSpeaker.

@@ -33,7 +33,8 @@
 # (settingsRequest), what the Palm-era methods' payloads must hold
 # (legacyRequest), reading a request's parameters (messageUtils), what the
 # Palm-era view takes from the master volume's replies (masterStatus), the
-# in-call volume per route (callVolume), oFono's hands-free audio agent against a
+# in-call volume per route (callVolume) and on the earpiece through the
+# codec's own gain (callGain), oFono's hands-free audio agent against a
 # private bus (hfpAgent), stream classes the router sends elsewhere than
 # the rest while an output is in use (classRoute), and the sink a USB
 # headset rings on together with the loudspeaker (usbRing), the ringtones
@@ -74,6 +75,7 @@ add_executable(audiod-tests
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/legacyRequest.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/masterStatus.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/callVolume.cpp
+    ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/callGain.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/suspendVoter.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/ucmRoute.cpp
     test_btstate.cpp
@@ -105,6 +107,7 @@ add_executable(audiod-tests
     test_masterstatus.cpp
     test_messageutils.cpp
     test_callvolume.cpp
+    test_callgain.cpp
     test_suspendvoter.cpp
     test_ucmroute.cpp)
 target_include_directories(audiod-tests PRIVATE

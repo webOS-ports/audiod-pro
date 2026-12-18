@@ -547,6 +547,8 @@ void PalmLegacyManager::initialize()
             "Call routing through the UCM profile of %s", ucmCard.c_str());
         applyUcmRouting(mCallMode, effectiveRoute());
     }
+    else
+        openCallGain();
 
     /* Connected with PA_CONTEXT_NOFAIL so audiod starting before PulseAudio is
      * not fatal; paContextStateCb re-applies any live call once it is up. */
@@ -2690,6 +2692,9 @@ void PalmLegacyManager::applyCallVolume()
 {
     const CallVolume::Route route = callVolumeRoute();
     const int volume = mCallVolume.volume(route);
+    /* With the earpiece's own gain doing the levels, the HAL and the VoIP
+     * stream stay at their loudest. */
+    const bool byGain = applyCallGain(route, volume);
 
     if (mCallMode == eCallMode_Carrier)
     {
@@ -2712,7 +2717,7 @@ void PalmLegacyManager::applyCallVolume()
                 "applyCallVolume: no voice sink yet, the call stays at the HAL's volume");
             return;
         }
-        const double linear = CallVolume::halVoiceVolume(volume);
+        const double linear = CallVolume::halVoiceVolume(byGain ? 100 : volume);
         const bool opening = !mVoiceStream.open();
         if (mVoiceStream.apply(mPaContext, mVoiceSink, linear))
             PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
@@ -2734,7 +2739,7 @@ void PalmLegacyManager::applyCallVolume()
     {
         const LegacyCategory *phone = categoryByName("/phone");
         AudioPolicyManager *policy = AudioPolicyManager::getAudioPolicyManagerInstance();
-        const int streamVolume = CallVolume::voipStreamVolume(volume);
+        const int streamVolume = CallVolume::voipStreamVolume(byGain ? 100 : volume);
         if (phone && phone->streamType && policy &&
             policy->getStreamVolume(phone->streamType) != streamVolume)
         {
@@ -2744,6 +2749,104 @@ void PalmLegacyManager::applyCallVolume()
             policy->setStreamVolume(phone->streamType, streamVolume);
         }
     }
+}
+
+static const char *const CALL_GAIN_CONF = "/etc/palm/audiod/call_gain.conf";
+
+/* The earpiece's gain control, where the device's layer names one. */
+void PalmLegacyManager::openCallGain()
+{
+    GKeyFile *file = g_key_file_new();
+    /* No file, or an empty one: a rootfs shared by several devices ships it
+     * empty and luneos-device-config binds a device's own over it. */
+    if (!g_key_file_load_from_file(file, CALL_GAIN_CONF, G_KEY_FILE_NONE, nullptr) ||
+        !g_key_file_has_group(file, "earpiece"))
+    {
+        g_key_file_free(file);
+        return;
+    }
+
+    CallGain::Config config;
+    gchar *card = g_key_file_get_string(file, "earpiece", "card", nullptr);
+    gchar *control = g_key_file_get_string(file, "earpiece", "control", nullptr);
+    GError *noLoudest = nullptr;
+    GError *noQuietest = nullptr;
+    config.card = card ? card : "";
+    config.control = control ? control : "";
+    config.loudest = g_key_file_get_integer(file, "earpiece", "loudest", &noLoudest);
+    config.quietest = g_key_file_get_integer(file, "earpiece", "quietest", &noQuietest);
+    const bool complete = card && control && !noLoudest && !noQuietest;
+    g_clear_error(&noLoudest);
+    g_clear_error(&noQuietest);
+    g_free(card);
+    g_free(control);
+    g_key_file_free(file);
+
+    if (!complete)
+    {
+        PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "%s: [earpiece] needs card, control, loudest and quietest", CALL_GAIN_CONF);
+        return;
+    }
+
+    std::unique_ptr<AlsaControl> gain = AlsaControl::open(config.card, config.control);
+    if (!gain)
+        return;
+    std::string why;
+    if (!CallGain::usable(config, gain->min(), gain->max(), why))
+    {
+        PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "%s: %s", CALL_GAIN_CONF, why.c_str());
+        return;
+    }
+    /* Without the watch the HAL's own value would stay after it wrote. */
+    if (!gain->watch([this](long value) { callGainChanged(value); }))
+        return;
+
+    mCallGainControl = std::move(gain);
+    mCallGain.emplace(config);
+    PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+        "Call volume on the earpiece by '%s' of %s: %d (quietest) to %d (loudest)",
+        config.control.c_str(), config.card.c_str(), config.quietest, config.loudest);
+}
+
+bool PalmLegacyManager::applyCallGain(CallVolume::Route route, int volume)
+{
+    if (!mCallGain || !mCallGainControl)
+        return false;
+
+    const bool onEarpiece = (mCallMode != eCallMode_None) && (route == CallVolume::Route::Earpiece);
+    const std::optional<int> value = mCallGain->call(onEarpiece, volume);
+    if (!value)
+        return false;
+    if (mCallGainControl->write(*value))
+        PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "Call volume earpiece %d ('%s' at %d)", volume,
+            mCallGain->config().control.c_str(), *value);
+    return true;
+}
+
+/* The control changed: the HAL writes its own value when the voice volume
+ * is set and when a stream starts on the earpiece. */
+void PalmLegacyManager::callGainChanged(long value)
+{
+    if (!mCallGain || !mCallGainControl)
+        return;
+
+    const bool wasHeldBack = mCallGain->heldBack();
+    const std::optional<int> back = mCallGain->changed(static_cast<int>(value),
+                                                       g_get_monotonic_time() / 1000);
+    if (back)
+    {
+        PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "'%s' was set to %ld during the call: back to %d",
+            mCallGain->config().control.c_str(), value, *back);
+        mCallGainControl->write(*back);
+    }
+    else if (mCallGain->heldBack() && !wasHeldBack)
+        PM_LOG_ERROR(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT,
+            "'%s' keeps being set (now %ld): leaving it for now",
+            mCallGain->config().control.c_str(), value);
 }
 
 /* route's volume was changed by the user: onto the call if it is the

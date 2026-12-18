@@ -151,6 +151,8 @@ SET (modules_files
         src/modules/palmLegacyManager/legacyRequest.cpp
         src/modules/palmLegacyManager/masterStatus.cpp
         src/modules/palmLegacyManager/callVolume.cpp
+        src/modules/palmLegacyManager/callGain.cpp
+        src/modules/palmLegacyManager/alsaControl.cpp
         src/modules/palmLegacyManager/voiceVolumeStream.cpp
         src/modules/palmLegacyManager/suspendVoter.cpp
         src/modules/palmLegacyManager/paStreamQuery.cpp
