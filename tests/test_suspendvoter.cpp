@@ -690,6 +690,58 @@ TEST_F(SuspendVote, AResumeWithNothingHeldLeavesTheAudioAlone)
     EXPECT_TRUE(host.holds.empty());
 }
 
+/* Seen on a Q25 (18 Dec 2026): the display came on, luna-displaymanager refused
+ * the attempt and sleepd resumed 0.4 s after asking, while audiod was between
+ * two looks at a stream with nothing to play. 1.7 s later it ACKed and held
+ * the audio: no sound for the 60 s of the hold limit. */
+TEST_F(SuspendVote, AResumeDuringTheLooksEndsTheVoteWithoutHoldingTheAudio)
+{
+    voter.prepareSuspend();
+    host.querying = false;
+    voter.streams({stalled()});
+    ASSERT_TRUE(host.timer(Timer::NextSample));
+
+    voter.resume();
+    EXPECT_FALSE(host.timer(Timer::NextSample));
+    EXPECT_FALSE(host.timer(Timer::Deadline));
+    EXPECT_TRUE(host.loggedWith("resumed before"));
+
+    /* what would have come next: the second look, the deadline, a late listing */
+    voter.timerFired(Timer::NextSample);
+    voter.timerFired(Timer::Deadline);
+    voter.streams({});
+    EXPECT_EQ(prepareVote(), std::nullopt);
+    EXPECT_TRUE(host.holds.empty());
+    EXPECT_FALSE(host.timer(Timer::Hold));
+}
+
+TEST_F(SuspendVote, AResumeWhilePulseAudioIsBeingAskedCancelsTheQuestion)
+{
+    voter.suspendRequest();
+    ASSERT_TRUE(host.querying);
+
+    voter.resume();
+    EXPECT_FALSE(host.querying);
+    voter.streams({});
+    EXPECT_EQ(requestVote(), std::nullopt);
+    EXPECT_TRUE(host.holds.empty());
+}
+
+TEST_F(SuspendVote, TheAttemptAfterAResumeDuringTheLooksIsVotedOnAsUsual)
+{
+    voter.prepareSuspend();
+    host.querying = false;
+    voter.streams({stalled()});
+    voter.resume();
+
+    voter.prepareSuspend();
+    looksAt({});
+    EXPECT_EQ(prepareVote(), true);
+    EXPECT_EQ(host.holds, std::vector<bool>({true}));
+    voter.resume();
+    EXPECT_EQ(host.holds, std::vector<bool>({true, false}));
+}
+
 TEST_F(SuspendVote, SleepdGoingLetsTheAudioGo)
 {
     voter.prepareSuspend();
