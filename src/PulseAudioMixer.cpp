@@ -842,6 +842,11 @@ _pulseStatus(GIOChannel *ch, GIOCondition condition, gpointer user_data)
 bool
 PulseAudioMixer::_connectSocket()
 {
+    // One connection at a time: mChannel and mSourceID describe only one, and
+    // _pulseGone() could not take down any other.
+    if (mChannel)
+        return true;
+
     GIOCondition condition = GIOCondition(G_IO_ERR | G_IO_HUP | G_IO_IN);
 
     struct sockaddr_un name;
@@ -936,11 +941,13 @@ PulseAudioMixer::_connectSocket()
             "_connectSocket: mObjMixerCallBack is null");
 
     // We've just established our direct socket link to Pulse.
-    // It's a good time to see if we can connect using the Pulse APIs
-    if (!mPulseLink.checkConnection()) {
-        PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "Pulseaudio is not running");
-        return false;
-    }
+    // It's a good time to see if we can connect using the Pulse APIs.
+    // If not, this socket is still good: returning false here would make
+    // _timer() open another one over it. Whoever needs the API link calls
+    // checkConnection() first, which tries again.
+    if (!mPulseLink.checkConnection())
+        PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
+            "_connectSocket: no connection through the Pulse API yet");
 
     return true;
 }
