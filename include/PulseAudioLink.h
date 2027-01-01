@@ -31,6 +31,8 @@
 #include <audiodTracer.h>
 #include <thread>
 #include "mixerInterface.h"
+#include "connectRetry.h"
+#include "sampleCache.h"
 
 #include "utils.h"
 #define AUDIO_EFFECT_FADE_OUT  1
@@ -183,7 +185,16 @@ public:
 
     /// Connection status & management
     bool    isConnected() const    { return mPulseAudioReady; }
-    bool    checkConnection()    { return isConnected()|| connectToPulse(); }
+    /// How long an attempt to connect may take: it is made on the thread
+    /// that calls checkConnection().
+    static const int kConnectTimeoutMs = 2000;
+
+    /// Connects if there is no connection, unless an attempt failed too
+    /// recently: see ConnectRetry.
+    bool    checkConnection();
+    /// How long until checkConnection() makes an attempt again; 0 when it
+    /// would make one now.
+    unsigned    retryWaitMs() const;
 
     /// API to playback a system sound. Prefer the version using a EVirtualAudioSink
     bool    play(const char *snd, EVirtualAudioSink sink);
@@ -223,23 +234,11 @@ private:
     pa_context *            mContext;
     pa_mainloop *            mMainLoop;
     bool                    mPulseAudioReady;
+    ConnectRetry            mConnectRetry;
 
-    /* Sample-cache bookkeeping.
-     *
-     * Uploading a sample is asynchronous and runs on the PulseAudio mainloop
-     * thread, while play() is called from audiod's own thread, so all three of
-     * these are guarded by mSoundsLock.
-     *
-     * mLoadedSounds holds only samples the server has actually acknowledged.
-     * mLoadingSounds holds uploads still in flight, so a second play of the
-     * same sample does not start a duplicate upload. mPendingPlays holds the
-     * plays that arrived while an upload was in flight; they are issued when it
-     * completes, which is what stops the first play of any sample being
-     * silently dropped. */
-    std::set<std::string>    mLoadedSounds;
-    std::set<std::string>    mLoadingSounds;
-    std::multimap<std::string, std::string> mPendingPlays;
-    std::mutex               mSoundsLock;
+    /* Which system sounds are in the server's sample cache or on their
+     * way there, and the plays waiting for the latter: see SampleCache. */
+    SampleCache              mSamples;
 
 public:
     /* Called from the upload's completion callback. */

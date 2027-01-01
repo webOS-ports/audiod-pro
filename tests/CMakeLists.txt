@@ -43,7 +43,10 @@
 # audiod's vote on suspending (suspendVoter), and a mainline phone's call
 # routing through its card's UCM profile (ucmRoute), and which SIM a
 # cellular call is on and the call profile that goes with it (callModems),
-# followed from oFono on a private bus (modemCallWatcher).
+# followed from oFono on a private bus (modemCallWatcher), and the one socket
+# to module-palm-policy against a socket of the test's own (pulseSocket) and
+# when the connection through the Pulse API is tried again (connectRetry),
+# and which system sounds are in PulseAudio's sample cache (sampleCache).
 
 find_package(GTest REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -78,6 +81,9 @@ add_executable(audiod-tests
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/callGain.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/suspendVoter.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/ucmRoute.cpp
+    ${CMAKE_SOURCE_DIR}/src/pulseSocket.cpp
+    ${CMAKE_SOURCE_DIR}/src/connectRetry.cpp
+    ${CMAKE_SOURCE_DIR}/src/sampleCache.cpp
     test_btstate.cpp
     test_a2dprestore.cpp
     test_callstate.cpp
@@ -109,7 +115,10 @@ add_executable(audiod-tests
     test_callvolume.cpp
     test_callgain.cpp
     test_suspendvoter.cpp
-    test_ucmroute.cpp)
+    test_ucmroute.cpp
+    test_pulsesocket.cpp
+    test_connectretry.cpp
+    test_samplecache.cpp)
 target_include_directories(audiod-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/modules/bluetoothManager
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager
@@ -123,3 +132,28 @@ target_compile_options(audiod-tests PRIVATE -Wall -Wextra)
 target_link_libraries(audiod-tests GTest::gtest GTest::gtest_main ${TEST_GIO_LDFLAGS}
     ${LIBPBNJSON_LDFLAGS} ${PBNJSON_C_LDFLAGS} pthread)
 add_test(NAME audiod-tests COMMAND audiod-tests)
+
+# PulseAudioMixer and PulseAudioLink themselves, with the socket of
+# module-palm-policy and a PulseAudio that cannot be reached played by the
+# test (pulseMixer). Apart from audiod-tests, as these need what audiod is
+# built with: libpulse, PmLogLib and luna-service2.
+add_executable(audiod-mixer-tests
+    ${CMAKE_SOURCE_DIR}/src/PulseAudioMixer.cpp
+    ${CMAKE_SOURCE_DIR}/src/PulseAudioLink.cpp
+    ${CMAKE_SOURCE_DIR}/src/pulseSocket.cpp
+    ${CMAKE_SOURCE_DIR}/src/connectRetry.cpp
+    ${CMAKE_SOURCE_DIR}/src/sampleCache.cpp
+    ${CMAKE_SOURCE_DIR}/src/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils.cpp
+    ${CMAKE_SOURCE_DIR}/src/messageUtils.cpp
+    ${CMAKE_SOURCE_DIR}/src/wavHeader.cpp
+    ${CMAKE_SOURCE_DIR}/src/modules/audioPolicyManager/duckPolicy.cpp
+    ${CMAKE_SOURCE_DIR}/utils/ConstString.cpp
+    test_pulsemixer.cpp)
+target_include_directories(audiod-mixer-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${TEST_GIO_INCLUDE_DIRS})
+target_link_libraries(audiod-mixer-tests GTest::gtest GTest::gtest_main ${TEST_GIO_LDFLAGS}
+    ${GLIB2_LDFLAGS} ${LUNASERVICE_LDFLAGS} ${PMLOGLIB_LDFLAGS} ${LIBPBNJSON_LDFLAGS}
+    ${PBNJSON_C_LDFLAGS} ${PULSE_LDFLAGS} ${PULSE_SIMPLE_LDFLAGS} pthread)
+add_test(NAME audiod-mixer-tests COMMAND audiod-mixer-tests)

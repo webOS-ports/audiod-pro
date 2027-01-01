@@ -28,16 +28,14 @@
 #define DEFAULT_SAMPLE_FORMAT "PA_SAMPLE_S16LE"
 #define DYNAMIC_ROUTING    0
 
-#define _NAME_STRUCT_OFFSET(struct_type, member) \
-                       ((long) ((unsigned char*) &((struct_type*) 0)->member))
-
 const int cMinTimeout = 50;
 const int cMaxTimeout = 5000;
 
-PulseAudioMixer::PulseAudioMixer(MixerInterface* mixerCallBack) : mChannel(0),
+PulseAudioMixer::PulseAudioMixer(MixerInterface* mixerCallBack) :
                                      mObjMixerCallBack(mixerCallBack),
                                      mTimeout(cMinTimeout),
-                                     mSourceID(-1),
+                                     mTimerID(0),
+                                     mApiRetryID(0),
                                      mConnectAttempt(0),
                                      mCurrentDtmf(NULL),
                                      mPulseFilterEnabled(true),
@@ -76,6 +74,11 @@ PulseAudioMixer::PulseAudioMixer(MixerInterface* mixerCallBack) : mChannel(0),
 PulseAudioMixer::~PulseAudioMixer()
 {
     PM_LOG_DEBUG("PulseAudioMixer destructor");
+    // Both timers hold this object.
+    if (mTimerID)
+        g_source_remove(mTimerID);
+    if (mApiRetryID)
+        g_source_remove(mApiRetryID);
 }
 
 paudiodMsgHdr PulseAudioMixer::addAudioMsgHeader(uint32_t msgType, uint32_t msgID)
@@ -94,7 +97,7 @@ bool PulseAudioMixer::sendDataToPulse (uint32_t msgType, uint32_t msgID, T subOb
 {
     paudiodMsgHdr audioMsgHdr = addAudioMsgHeader(msgType, msgID);
 
-    if (mChannel == nullptr)
+    if (!mSocket.connected())
     {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "pulse connection is not available");
         return false;
@@ -103,7 +106,7 @@ bool PulseAudioMixer::sendDataToPulse (uint32_t msgType, uint32_t msgID, T subOb
      * packPulseMessage(). */
     const std::vector<char> data = packPulseMessage(audioMsgHdr, subObj);
 
-    int sockfd = g_io_channel_unix_get_fd (mChannel);
+    const int sockfd = mSocket.fd();
     ssize_t bytes = send(sockfd, data.data(), data.size(), MSG_DONTWAIT);
 
     if (bytes != static_cast<ssize_t>(data.size()))
@@ -267,7 +270,7 @@ PulseAudioMixer::setVolume(const char* deviceName, const int& volume, LSHandle *
 
 bool PulseAudioMixer::sendHeaderToPA(char *data, paudiodMsgHdr audioMsgHdr)
 {
-    int sockfd = g_io_channel_unix_get_fd (mChannel);
+    const int sockfd = mSocket.fd();
     ssize_t bytes = send(sockfd, data, SIZE_MESG_TO_PULSE, MSG_DONTWAIT);
 
     if (bytes != SIZE_MESG_TO_PULSE)
@@ -524,7 +527,7 @@ bool PulseAudioMixer::programLoadBluetooth (const char *address, const char *pro
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "Pulseaudio is not running");
         return ret;
     }
-    if (!mChannel)
+    if (!mSocket.connected())
     {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "There is no socket connection to pulseaudio");
         return ret;
@@ -558,7 +561,7 @@ bool PulseAudioMixer::programUnloadBluetooth (const char *profile, const int dis
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "Pulseaudio is not running");
         return status;
     }
-    if (!mChannel)
+    if (!mSocket.connected())
     {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "There is no socket connection to pulseaudio");
         return status;
@@ -592,7 +595,7 @@ bool PulseAudioMixer::programA2dpSource (const bool & a2dpSource)
             "Pulseaudio is not running");
         return ret;
     }
-    if (!mChannel)
+    if (!mSocket.connected())
     {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
             "There is no socket connection to pulseaudio");
@@ -650,7 +653,7 @@ bool PulseAudioMixer::loadInternalSoundCard(char cmd, int cardNumber, int device
         return returnValue;
     }
     PM_LOG_INFO(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,"check for pulseaudio connection");
-    if (!mChannel) {
+    if (!mSocket.connected()) {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
             "There is no socket connection to pulseaudio");
         return returnValue;
@@ -702,7 +705,7 @@ bool PulseAudioMixer::sendUsbMultipleDeviceInfo(int isOutput, int maxDeviceCount
 {
     bool returnValue  = false;
 
-    if (!mChannel) {
+    if (!mSocket.connected()) {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
             "There is no socket connection to pulseaudio");
         return returnValue;
@@ -735,7 +738,7 @@ bool PulseAudioMixer::sendInternalDeviceInfo(int isOutput, int maxDeviceCount)
 {
     bool returnValue  = false;
 
-    if (!mChannel) {
+    if (!mSocket.connected()) {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
             "There is no socket connection to pulseaudio");
         return returnValue;
@@ -771,7 +774,7 @@ bool PulseAudioMixer::loadUSBSinkSource(char cmd,int cardno, int deviceno, int s
     std::string filename;
     struct paDeviceSet deviceSet{};
 
-    if (!mChannel) {
+    if (!mSocket.connected()) {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "There is no socket connection to pulseaudio");
         return ret;
     }
@@ -833,22 +836,18 @@ _pulseStatus(GIOChannel *ch, GIOCondition condition, gpointer user_data)
 {
     PulseAudioMixer *pulseMixerObj = (PulseAudioMixer*)user_data;
     if (pulseMixerObj)
-        pulseMixerObj->_pulseStatus(ch, condition, user_data);
-    else
-        PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "_timer: pulseMixerObj is null");
+        return pulseMixerObj->_pulseStatus(ch, condition, user_data);
+    PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "_pulseStatus: pulseMixerObj is null");
     return TRUE;
 }
 
 bool
 PulseAudioMixer::_connectSocket()
 {
-    GIOCondition condition = GIOCondition(G_IO_ERR | G_IO_HUP | G_IO_IN);
-
-    struct sockaddr_un name;
-    memset (&name, 0x00, sizeof(name));
-
-    name.sun_family = AF_UNIX;
-    name.sun_path[0] = '\0';
+    // One connection at a time: the module drops the older one when a second
+    // comes, see PulseSocket.
+    if (mSocket.connected())
+        return true;
 
     int length = strlen(PALMAUDIO_SOCK_NAME) + 1;
 
@@ -859,29 +858,15 @@ PulseAudioMixer::_connectSocket()
         return false;
     }
 
-    strncpy (&name.sun_path[1], PALMAUDIO_SOCK_NAME, length);
-
     mConnectAttempt++;
 
-    int sockfd = -1;
-
-    if (-1 == (sockfd = socket(AF_UNIX, SOCK_STREAM, 0)))
+    // Not there while PulseAudio is starting: _timer() tries again, so this
+    // is not worth an error in the log every time.
+    const int sockfd = PulseSocket::open(PALMAUDIO_SOCK_NAME);
+    if (sockfd == -1)
     {
-        PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "%s: socket error '%s' on fd (%i)",__FUNCTION__, strerror(errno), sockfd);
-        sockfd = -1;
-        return false;
-    }
-
-    if (-1 == connect(sockfd, (struct sockaddr *)&name,
-                               _NAME_STRUCT_OFFSET (struct sockaddr_un, sun_path)
-                                + length))
-    {
-        if (close(sockfd))
-        {
-            PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "%s: close error '%s' on fd (%i)",__FUNCTION__,
-                                                      strerror(errno), sockfd);
-        }
-        sockfd = -1;
+        PM_LOG_DEBUG("%s: no connection to Pulse on attempt #%i: %s", __FUNCTION__,
+                     mConnectAttempt, strerror(errno));
         return false;
     }
 
@@ -924,9 +909,7 @@ PulseAudioMixer::_connectSocket()
     mOutputStreamsCurrentlyOpenedCount = 0;    // shouldn't be necessary
 
     // To do? since we are connected setup a watch for data on the file descriptor.
-    mChannel = g_io_channel_unix_new(sockfd);
-
-    mSourceID = g_io_add_watch (mChannel, condition, ::_pulseStatus, this);
+    mSocket.watch(sockfd, ::_pulseStatus, this);
 
     // Let audiod know that we now have a connection, so that the mixer can be programmed
     if (mObjMixerCallBack)
@@ -936,13 +919,55 @@ PulseAudioMixer::_connectSocket()
             "_connectSocket: mObjMixerCallBack is null");
 
     // We've just established our direct socket link to Pulse.
-    // It's a good time to see if we can connect using the Pulse APIs
-    if (!mPulseLink.checkConnection()) {
-        PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "Pulseaudio is not running");
-        return false;
+    // It's a good time to see if we can connect using the Pulse APIs.
+    // If not, this socket is still good: returning false here would make
+    // _timer() open another one over it. Whoever needs the API link calls
+    // checkConnection() first, which tries again, but not more often than
+    // ConnectRetry lets it; _apiRetry() keeps trying in the meantime, so
+    // that the link is there before the next sound needs it.
+    if (!mPulseLink.checkConnection())
+    {
+        PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
+            "_connectSocket: no connection through the Pulse API yet");
+        _scheduleApiRetry();
     }
 
     return true;
+}
+
+static gboolean
+_apiRetry (gpointer data)
+{
+    PulseAudioMixer *pulseMixerObj = (PulseAudioMixer*)data;
+    if (pulseMixerObj)
+        pulseMixerObj->_apiRetry();
+    return G_SOURCE_REMOVE;
+}
+
+void PulseAudioMixer::_scheduleApiRetry()
+{
+    // One timer at a time. At least a millisecond, so that a retry that is
+    // due but was not made cannot come back without a pause.
+    if (mApiRetryID)
+        return;
+    const unsigned wait = mPulseLink.retryWaitMs();
+    mApiRetryID = g_timeout_add (wait ? wait : 1, ::_apiRetry, this);
+}
+
+void PulseAudioMixer::_apiRetry()
+{
+    mApiRetryID = 0;
+
+    // Without the socket PulseAudio is gone: _connectSocket() looks at the
+    // API link again once it is back.
+    if (!mSocket.connected())
+        return;
+
+    if (mPulseLink.checkConnection())
+        PM_LOG_INFO(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
+            "_apiRetry: connected through the Pulse API");
+    else
+        _scheduleApiRetry();
 }
 
 static gboolean
@@ -956,11 +981,27 @@ _timer (gpointer data)
     return FALSE;
 }
 
+// One timer at a time, known by its id so that the destructor can take it
+// away: it holds this object.
+void PulseAudioMixer::_scheduleTimer(guint delayMs)
+{
+    if (mTimerID)
+        g_source_remove(mTimerID);
+    mTimerID = g_timeout_add (delayMs, ::_timer, this);
+}
+
 void PulseAudioMixer::_timer()
 {
+    // Whether this is the timer or a call in between: no timer is left.
+    if (mTimerID)
+    {
+        g_source_remove(mTimerID);
+        mTimerID = 0;
+    }
+
     if (!_connectSocket())
     {
-        g_timeout_add (mTimeout, ::_timer, this);
+        _scheduleTimer(mTimeout);
         mTimeout *= 2;
         if (mTimeout > cMaxTimeout)
             mTimeout = cMinTimeout;
@@ -1086,7 +1127,7 @@ static void logSinkStream(const char *what, EVirtualAudioSink sink, int volume,
             (int)sink, virtualSinkName(sink), what, volume, volumeHeadset, route, streams);
 }
 
-void
+gboolean
 PulseAudioMixer::_pulseStatus(GIOChannel *ch,
                               GIOCondition condition,
                               gpointer user_data)
@@ -1106,13 +1147,13 @@ PulseAudioMixer::_pulseStatus(GIOChannel *ch,
             // again at once, for as long as Pulse was gone, and audiod never
             // connected to it again.
             _pulseGone(ch);
-            return;
+            return FALSE;
         }
         if (bytes < (ssize_t)HdrLen)
         {
             PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
                 "_pulseStatus: read %zd bytes from Pulse, expected at least %d", bytes, HdrLen);
-            return;
+            return TRUE;
         }
         struct paudiodMsgHdr *msgHdr = (struct paudiodMsgHdr*) buffer;
         PM_LOG_DEBUG("len = %d message type=%x, message ID=%x",msgHdr->msgLen,msgHdr->msgType, msgHdr->msgID);
@@ -1317,18 +1358,30 @@ PulseAudioMixer::_pulseStatus(GIOChannel *ch,
     }
 
     if (condition & G_IO_HUP)
+    {
         _pulseGone(ch);
+        return FALSE;
+    }
+    return TRUE;
 }
 
+// Whoever calls this returns FALSE from the watch on ch: for the connection
+// that watch is gone already, for any other channel that is what drops it.
 void PulseAudioMixer::_pulseGone(GIOChannel *ch)
 {
+    if (!mSocket.gone(ch))
+    {
+        // Not the connection, so nothing audiod told PulseAudio went with
+        // it: taking the connection down for it would leave its socket open
+        // and its watch on, and start another connection over it.
+        PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
+            "%s: a socket that is not the connection was hung up on, closed it", __FUNCTION__);
+        return;
+    }
+
     PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT, "%s: pulse server gone away", __FUNCTION__);
-    g_io_channel_shutdown (ch, FALSE, NULL);
 
     mTimeout = cMinTimeout;
-    g_source_remove (mSourceID);
-    g_io_channel_unref(mChannel);
-    mChannel = NULL;
 
     /* Everything audiod told PulseAudio went with it: where the virtual
      * sinks route, the cards and the Bluetooth module it loaded, the
@@ -1340,7 +1393,7 @@ void PulseAudioMixer::_pulseGone(GIOChannel *ch)
     if (mObjMixerCallBack)
         mObjMixerCallBack->callBackMixerStatus(false, utils::ePulseMixer);
 
-    g_timeout_add (0, ::_timer, this);
+    _scheduleTimer(0);
 }
 
 void PulseAudioMixer::outputStreamOpened (EVirtualAudioSink sink, int sinkIndex, std::string trackId)
@@ -1507,7 +1560,7 @@ bool PulseAudioMixer::closeClient(int sinkIndex)
 void PulseAudioMixer::createPulseSocketCommunication()
 {
     PM_LOG_DEBUG("PulseAudioMixer::createPulseSocketCommunication");
-    g_timeout_add (0, ::_timer, this);
+    _scheduleTimer(0);
 }
 
 #if defined(AUDIOD_TEST_API)
