@@ -555,7 +555,11 @@ bool PulseAudioLink::connectToPulse()
         killPulseConnection();
         return false;
     }
-    ///iterate until we receive mod->paReady, or an error connecting
+    /* Iterate until the context is ready, or failed, or took too long. This
+     * is audiod's main thread: a PulseAudio that takes the connection and
+     * then says nothing kept it here for the 30 s libpulse waits by itself,
+     * at full load, with every request to audiod unanswered. */
+    const gint64 deadline = g_get_monotonic_time() + kConnectTimeoutMs * G_GINT64_CONSTANT(1000);
     while (iteratePulse(0))
     {
         if (mPulseAudioReady)
@@ -569,6 +573,15 @@ bool PulseAudioLink::connectToPulse()
                 mPulseAudioReady = false;
             }
         }
+        if (g_get_monotonic_time() > deadline)
+        {
+            PM_LOG_ERROR(MSGID_PULSE_LINK, INIT_KVCOUNT,\
+                "Pulse did not answer within %d ms, giving this attempt up", kConnectTimeoutMs);
+            killPulseConnection();
+            return false;
+        }
+        // Nothing to do until PulseAudio answers: not at full load.
+        usleep(500);
     }
     return false;
 }

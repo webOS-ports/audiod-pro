@@ -185,6 +185,10 @@ public:
 
     /// Connection status & management
     bool    isConnected() const    { return mPulseAudioReady; }
+    /// How long an attempt to connect may take: it is made on the thread
+    /// that calls checkConnection().
+    static const int kConnectTimeoutMs = 2000;
+
     /// Connects if there is no connection, unless an attempt failed too
     /// recently: see ConnectRetry.
     bool    checkConnection();
