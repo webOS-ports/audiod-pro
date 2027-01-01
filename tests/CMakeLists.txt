@@ -44,7 +44,8 @@
 # routing through its card's UCM profile (ucmRoute), and which SIM a
 # cellular call is on and the call profile that goes with it (callModems),
 # followed from oFono on a private bus (modemCallWatcher), and the one socket
-# to module-palm-policy against a socket of the test's own (pulseSocket).
+# to module-palm-policy against a socket of the test's own (pulseSocket) and
+# when the connection through the Pulse API is tried again (connectRetry).
 
 find_package(GTest REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -80,6 +81,7 @@ add_executable(audiod-tests
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/suspendVoter.cpp
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager/ucmRoute.cpp
     ${CMAKE_SOURCE_DIR}/src/pulseSocket.cpp
+    ${CMAKE_SOURCE_DIR}/src/connectRetry.cpp
     test_btstate.cpp
     test_a2dprestore.cpp
     test_callstate.cpp
@@ -112,7 +114,8 @@ add_executable(audiod-tests
     test_callgain.cpp
     test_suspendvoter.cpp
     test_ucmroute.cpp
-    test_pulsesocket.cpp)
+    test_pulsesocket.cpp
+    test_connectretry.cpp)
 target_include_directories(audiod-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/modules/bluetoothManager
     ${CMAKE_SOURCE_DIR}/src/modules/palmLegacyManager

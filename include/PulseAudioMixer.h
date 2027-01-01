@@ -96,6 +96,9 @@ public:
     gboolean _pulseStatus(GIOChannel * ch, GIOCondition condition, gpointer user_data);
     void _pulseGone(GIOChannel * ch);
     void _timer();
+    /// Tries the connection through the Pulse API again, while it is not there
+    void _apiRetry();
+    void _scheduleApiRetry();
 
     /// The socket to module-palm-policy
     PulseSocket mSocket;
@@ -121,6 +124,7 @@ private:
     MixerInterface *mObjMixerCallBack;
     // Direct socket connection to Pulse
     int mTimeout;
+    guint mApiRetryID;
     int mConnectAttempt;
 
     // Connection to Pulse via official Pulse APIs

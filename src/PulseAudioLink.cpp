@@ -511,6 +511,32 @@ std::string PulseAudioLink::play(const char *snd, EVirtualAudioSink sink, const 
     return playSound(snd, virtualSinkName(sink, false), format, rate, channels, leadInMs);
 }
 
+bool PulseAudioLink::checkConnection()
+{
+    if (isConnected())
+        return true;
+
+    const int64_t now = g_get_monotonic_time() / 1000;
+    if (!mConnectRetry.due(now))
+        return false;
+
+    if (connectToPulse())
+    {
+        mConnectRetry.connected();
+        return true;
+    }
+
+    const unsigned wait = mConnectRetry.failed(g_get_monotonic_time() / 1000);
+    PM_LOG_ERROR(MSGID_PULSE_LINK, INIT_KVCOUNT,\
+        "No connection to Pulse for system sounds, not trying again for %u ms", wait);
+    return false;
+}
+
+unsigned PulseAudioLink::retryWaitMs() const
+{
+    return mConnectRetry.waitMs(g_get_monotonic_time() / 1000);
+}
+
 bool PulseAudioLink::connectToPulse()
 {
     PMTRACE_FUNCTION;
@@ -702,8 +728,9 @@ void PulseAudioLink::preload(const char * samplename, const char * format, int r
     }
     if (stat(path, &fileStat) == 0)
     {
-        // can we talk to Pulse to load it?
-        if (!VERIFY(checkConnection()))
+        // can we talk to Pulse to load it? Not an assertion: it says so
+        // itself when it cannot, and no more often than it tries.
+        if (!checkConnection())
         {
             if (fclose(f))
             {

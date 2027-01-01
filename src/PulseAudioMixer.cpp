@@ -34,6 +34,7 @@ const int cMaxTimeout = 5000;
 PulseAudioMixer::PulseAudioMixer(MixerInterface* mixerCallBack) :
                                      mObjMixerCallBack(mixerCallBack),
                                      mTimeout(cMinTimeout),
+                                     mApiRetryID(0),
                                      mConnectAttempt(0),
                                      mCurrentDtmf(NULL),
                                      mPulseFilterEnabled(true),
@@ -72,6 +73,8 @@ PulseAudioMixer::PulseAudioMixer(MixerInterface* mixerCallBack) :
 PulseAudioMixer::~PulseAudioMixer()
 {
     PM_LOG_DEBUG("PulseAudioMixer destructor");
+    if (mApiRetryID)
+        g_source_remove(mApiRetryID);
 }
 
 paudiodMsgHdr PulseAudioMixer::addAudioMsgHeader(uint32_t msgType, uint32_t msgID)
@@ -915,12 +918,52 @@ PulseAudioMixer::_connectSocket()
     // It's a good time to see if we can connect using the Pulse APIs.
     // If not, this socket is still good: returning false here would make
     // _timer() open another one over it. Whoever needs the API link calls
-    // checkConnection() first, which tries again.
+    // checkConnection() first, which tries again, but not more often than
+    // ConnectRetry lets it; _apiRetry() keeps trying in the meantime, so
+    // that the link is there before the next sound needs it.
     if (!mPulseLink.checkConnection())
+    {
         PM_LOG_ERROR(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
             "_connectSocket: no connection through the Pulse API yet");
+        _scheduleApiRetry();
+    }
 
     return true;
+}
+
+static gboolean
+_apiRetry (gpointer data)
+{
+    PulseAudioMixer *pulseMixerObj = (PulseAudioMixer*)data;
+    if (pulseMixerObj)
+        pulseMixerObj->_apiRetry();
+    return G_SOURCE_REMOVE;
+}
+
+void PulseAudioMixer::_scheduleApiRetry()
+{
+    // One timer at a time. At least a millisecond, so that a retry that is
+    // due but was not made cannot come back without a pause.
+    if (mApiRetryID)
+        return;
+    const unsigned wait = mPulseLink.retryWaitMs();
+    mApiRetryID = g_timeout_add (wait ? wait : 1, ::_apiRetry, this);
+}
+
+void PulseAudioMixer::_apiRetry()
+{
+    mApiRetryID = 0;
+
+    // Without the socket PulseAudio is gone: _connectSocket() looks at the
+    // API link again once it is back.
+    if (!mSocket.connected())
+        return;
+
+    if (mPulseLink.checkConnection())
+        PM_LOG_INFO(MSGID_PULSEAUDIO_MIXER, INIT_KVCOUNT,\
+            "_apiRetry: connected through the Pulse API");
+    else
+        _scheduleApiRetry();
 }
 
 static gboolean

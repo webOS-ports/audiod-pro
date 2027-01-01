@@ -31,6 +31,7 @@
 #include <audiodTracer.h>
 #include <thread>
 #include "mixerInterface.h"
+#include "connectRetry.h"
 
 #include "utils.h"
 #define AUDIO_EFFECT_FADE_OUT  1
@@ -183,7 +184,12 @@ public:
 
     /// Connection status & management
     bool    isConnected() const    { return mPulseAudioReady; }
-    bool    checkConnection()    { return isConnected()|| connectToPulse(); }
+    /// Connects if there is no connection, unless an attempt failed too
+    /// recently: see ConnectRetry.
+    bool    checkConnection();
+    /// How long until checkConnection() makes an attempt again; 0 when it
+    /// would make one now.
+    unsigned    retryWaitMs() const;
 
     /// API to playback a system sound. Prefer the version using a EVirtualAudioSink
     bool    play(const char *snd, EVirtualAudioSink sink);
@@ -223,6 +229,7 @@ private:
     pa_context *            mContext;
     pa_mainloop *            mMainLoop;
     bool                    mPulseAudioReady;
+    ConnectRetry            mConnectRetry;
 
     /* Sample-cache bookkeeping.
      *
