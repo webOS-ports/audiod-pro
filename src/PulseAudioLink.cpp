@@ -90,7 +90,16 @@ void PulseAudioLink::killPulseConnection()
     mMainLoop = 0;
     mContext = 0;
     mPulseAudioReady = false;
-    mLoadedSounds.clear();
+
+    /* The server's sample cache went with the connection, and so did every
+     * upload on its way. Only the loaded samples were forgotten here: one
+     * that had been uploaded stayed "loading", so after PulseAudio restarted
+     * each play of it was kept for an upload that was not there, and
+     * answered as played. */
+    const size_t lost = mSamples.reset();
+    if (lost)
+        PM_LOG_ERROR(MSGID_PULSE_LINK, INIT_KVCOUNT,
+            "The connection to Pulse is gone: %zu play(s) waiting for an upload are lost", lost);
 }
 
 bool PulseAudioLink::iteratePulse(int block)
@@ -241,25 +250,22 @@ bool PulseAudioLink::play(const char * samplename, const char * sink)
      * asynchronous that is what happened to the first play of every sample.
      * onSamplePreloaded() issues whatever is queued here as soon as the server
      * acknowledges the upload. */
+    switch (mSamples.play(samplename, sink ? sink : ""))
     {
-        std::lock_guard<std::mutex> guard(mSoundsLock);
-        if (mLoadedSounds.find(samplename) == mLoadedSounds.end())
-        {
-            if (mLoadingSounds.find(samplename) != mLoadingSounds.end())
-            {
-                mPendingPlays.insert(std::make_pair(std::string(samplename),
-                                                    std::string(sink ? sink : "")));
-                PM_LOG_DEBUG("PulseAudioLink::play: '%s' still uploading, queued for '%s'",
-                             samplename, sink ? sink : "");
-                return true;
-            }
+        case SampleCache::ePlayNow:
+            break;
+        case SampleCache::eQueued:
+            PM_LOG_DEBUG("PulseAudioLink::play: '%s' still uploading, queued for '%s'",
+                         samplename, sink ? sink : "");
+            return true;
+        case SampleCache::eNotThere:
+        default:
             /* Neither loaded nor loading: the preload above could not start
              * (missing file, or no connection). Nothing to play. */
             PM_LOG_ERROR(MSGID_PULSE_LINK, INIT_KVCOUNT,
                 "PulseAudioLink::play: '%s' is not in the sample cache and no upload "
                 "is in flight; is %s readable?", samplename, path.c_str());
             return false;
-        }
     }
 
     PlaySampleDeferData* data = (PlaySampleDeferData*)malloc(sizeof(PlaySampleDeferData));
@@ -696,6 +702,11 @@ static void preloadDeferCB(pa_mainloop_api *a, pa_defer_event *e, void *userdata
         pa_stream_set_write_callback(cbdata->s, preload_stream_write_cb, userdata);
         pa_stream_connect_upload(cbdata->s, cbdata->snd.length);
     } else {
+        /* No stream, so no state callback to say how the upload ended. */
+        cbdata->snd.loading = false;
+        cbdata->snd.isSuccess = false;
+        if (cbdata->link)
+            cbdata->link->onSamplePreloaded(cbdata->snd.samplename, false);
         unref = true;
     }
     cbdata->unlock();
@@ -710,14 +721,10 @@ void PulseAudioLink::preload(const char * samplename, const char * format, int r
     if (strlen(samplename) >= kSampleNameMaxSize)
         return;
 
-    {
-        std::lock_guard<std::mutex> guard(mSoundsLock);
-        /* Already in the server's cache, or an upload for it is already in
-         * flight -- either way there is nothing to start here. */
-        if (mLoadedSounds.find(samplename) != mLoadedSounds.end() ||
-            mLoadingSounds.find(samplename) != mLoadingSounds.end())
-            return;
-    }
+    /* Already in the server's cache, or an upload for it is already in
+     * flight -- either way there is nothing to start here. */
+    if (mSamples.known(samplename))
+        return;
 
     struct stat fileStat;
     FILE* f = fopen(path, "r");
@@ -740,6 +747,14 @@ void PulseAudioLink::preload(const char * samplename, const char * format, int r
             {
                 PM_LOG_DEBUG("PulseAudioLink::preload: Successfully closed the file");
             }
+            return;
+        }
+        /* Loading from here on, before the upload is handed to the mainloop
+         * thread: its end is reported from there, and may come at once. */
+        if (!mSamples.startUpload(samplename))
+        {
+            if (fclose(f))
+                PM_LOG_DEBUG("PulseAudioLink::preload: Failed to close the file");
             return;
         }
         PreloadDeferCBData* data = new PreloadDeferCBData();
@@ -776,6 +791,10 @@ void PulseAudioLink::preload(const char * samplename, const char * format, int r
         {
             PM_LOG_ERROR(MSGID_PULSE_LINK, INIT_KVCOUNT,\
                     "PulseAudioLink::preload: failed to load sample");
+            /* Not waited for any longer, so not loading either: the next
+             * play starts over. Should this upload still end well, the
+             * sample is uploaded once more then. */
+            onSamplePreloaded(samplename, false);
         }
         else
         {
@@ -798,23 +817,6 @@ void PulseAudioLink::preload(const char * samplename, const char * format, int r
         }
         return;
     }
-
-    /* Deliberately NOT recorded as loaded here.
-     *
-     * This used to insert into mLoadedSounds as soon as the upload had been
-     * *started*, with the comment "success or failure, no need to try again".
-     * The upload is asynchronous, so that had two consequences: the play_sample
-     * issued immediately afterwards raced the upload and the first play of any
-     * sample was usually dropped with "no such entry", and an upload that
-     * actually failed left the name recorded forever, so that sample stayed
-     * silent for the life of the process and never retried. Between them that
-     * is the "system sounds sometimes work and then stop" behaviour.
-     *
-     * The name is recorded in mLoadingSounds instead, and moves to
-     * mLoadedSounds only when the server acknowledges the upload -- see
-     * onSamplePreloaded(). */
-    std::lock_guard<std::mutex> guard(mSoundsLock);
-    mLoadingSounds.insert(samplename);
 }
 
 /* Called from preload_stream_state_cb on the PulseAudio mainloop thread when an
@@ -824,21 +826,10 @@ void PulseAudioLink::onSamplePreloaded(const char *samplename, bool success)
     if (!samplename)
         return;
 
-    std::vector<std::string> toPlay;
-    {
-        std::lock_guard<std::mutex> guard(mSoundsLock);
-        mLoadingSounds.erase(samplename);
-
-        if (success)
-            mLoadedSounds.insert(samplename);
-        /* On failure the name is left out of mLoadedSounds, so the next play
-         * of it starts a fresh upload rather than being silent forever. */
-
-        auto range = mPendingPlays.equal_range(samplename);
-        for (auto it = range.first; it != range.second; ++it)
-            toPlay.push_back(it->second);
-        mPendingPlays.erase(samplename);
-    }
+    /* On failure the sample is neither loaded nor loading afterwards, so
+     * the next play of it starts a fresh upload rather than being silent
+     * forever. */
+    const std::vector<std::string> toPlay = mSamples.finished(samplename, success);
 
     if (!success)
     {

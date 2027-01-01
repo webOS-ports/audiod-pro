@@ -32,6 +32,7 @@
 #include <thread>
 #include "mixerInterface.h"
 #include "connectRetry.h"
+#include "sampleCache.h"
 
 #include "utils.h"
 #define AUDIO_EFFECT_FADE_OUT  1
@@ -231,22 +232,9 @@ private:
     bool                    mPulseAudioReady;
     ConnectRetry            mConnectRetry;
 
-    /* Sample-cache bookkeeping.
-     *
-     * Uploading a sample is asynchronous and runs on the PulseAudio mainloop
-     * thread, while play() is called from audiod's own thread, so all three of
-     * these are guarded by mSoundsLock.
-     *
-     * mLoadedSounds holds only samples the server has actually acknowledged.
-     * mLoadingSounds holds uploads still in flight, so a second play of the
-     * same sample does not start a duplicate upload. mPendingPlays holds the
-     * plays that arrived while an upload was in flight; they are issued when it
-     * completes, which is what stops the first play of any sample being
-     * silently dropped. */
-    std::set<std::string>    mLoadedSounds;
-    std::set<std::string>    mLoadingSounds;
-    std::multimap<std::string, std::string> mPendingPlays;
-    std::mutex               mSoundsLock;
+    /* Which system sounds are in the server's sample cache or on their
+     * way there, and the plays waiting for the latter: see SampleCache. */
+    SampleCache              mSamples;
 
 public:
     /* Called from the upload's completion callback. */
