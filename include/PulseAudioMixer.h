@@ -19,6 +19,7 @@
 #define PULSEAUDIOMIXER_H_
 
 #include "PulseAudioLink.h"
+#include "pulseSocket.h"
 #include "utils.h"
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -91,11 +92,13 @@ public:
     bool loadInternalSoundCard(char cmd, int cardno, int deviceno, int status, bool isOutput, const char* deviceName, PulseCallBackFunc cb);
     /// These should really be private, but they're needed for global callbacks...
     bool _connectSocket();
-    void _pulseStatus(GIOChannel * ch, GIOCondition condition, gpointer user_data);
+    /// Returns whether the watch on ch stays: FALSE once ch was hung up on
+    gboolean _pulseStatus(GIOChannel * ch, GIOCondition condition, gpointer user_data);
     void _pulseGone(GIOChannel * ch);
     void _timer();
 
-    GIOChannel* mChannel;
+    /// The socket to module-palm-policy
+    PulseSocket mSocket;
     void openCloseSink(EVirtualAudioSink sink, bool openNotClose, int sinkIndex, std::string trackId);
     void openCloseSource(EVirtualSource source, bool openNotClose);
     bool programLoadBluetooth (const char * address , const char *profile, const int displayID);
@@ -118,7 +121,6 @@ private:
     MixerInterface *mObjMixerCallBack;
     // Direct socket connection to Pulse
     int mTimeout;
-    unsigned int mSourceID;
     int mConnectAttempt;
 
     // Connection to Pulse via official Pulse APIs
