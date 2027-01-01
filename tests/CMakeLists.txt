@@ -132,3 +132,28 @@ target_compile_options(audiod-tests PRIVATE -Wall -Wextra)
 target_link_libraries(audiod-tests GTest::gtest GTest::gtest_main ${TEST_GIO_LDFLAGS}
     ${LIBPBNJSON_LDFLAGS} ${PBNJSON_C_LDFLAGS} pthread)
 add_test(NAME audiod-tests COMMAND audiod-tests)
+
+# PulseAudioMixer and PulseAudioLink themselves, with the socket of
+# module-palm-policy and a PulseAudio that cannot be reached played by the
+# test (pulseMixer). Apart from audiod-tests, as these need what audiod is
+# built with: libpulse, PmLogLib and luna-service2.
+add_executable(audiod-mixer-tests
+    ${CMAKE_SOURCE_DIR}/src/PulseAudioMixer.cpp
+    ${CMAKE_SOURCE_DIR}/src/PulseAudioLink.cpp
+    ${CMAKE_SOURCE_DIR}/src/pulseSocket.cpp
+    ${CMAKE_SOURCE_DIR}/src/connectRetry.cpp
+    ${CMAKE_SOURCE_DIR}/src/sampleCache.cpp
+    ${CMAKE_SOURCE_DIR}/src/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils.cpp
+    ${CMAKE_SOURCE_DIR}/src/messageUtils.cpp
+    ${CMAKE_SOURCE_DIR}/src/wavHeader.cpp
+    ${CMAKE_SOURCE_DIR}/src/modules/audioPolicyManager/duckPolicy.cpp
+    ${CMAKE_SOURCE_DIR}/utils/ConstString.cpp
+    test_pulsemixer.cpp)
+target_include_directories(audiod-mixer-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${TEST_GIO_INCLUDE_DIRS})
+target_link_libraries(audiod-mixer-tests GTest::gtest GTest::gtest_main ${TEST_GIO_LDFLAGS}
+    ${GLIB2_LDFLAGS} ${LUNASERVICE_LDFLAGS} ${PMLOGLIB_LDFLAGS} ${LIBPBNJSON_LDFLAGS}
+    ${PBNJSON_C_LDFLAGS} ${PULSE_LDFLAGS} ${PULSE_SIMPLE_LDFLAGS} pthread)
+add_test(NAME audiod-mixer-tests COMMAND audiod-mixer-tests)

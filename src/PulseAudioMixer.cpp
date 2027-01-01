@@ -34,6 +34,7 @@ const int cMaxTimeout = 5000;
 PulseAudioMixer::PulseAudioMixer(MixerInterface* mixerCallBack) :
                                      mObjMixerCallBack(mixerCallBack),
                                      mTimeout(cMinTimeout),
+                                     mTimerID(0),
                                      mApiRetryID(0),
                                      mConnectAttempt(0),
                                      mCurrentDtmf(NULL),
@@ -73,6 +74,9 @@ PulseAudioMixer::PulseAudioMixer(MixerInterface* mixerCallBack) :
 PulseAudioMixer::~PulseAudioMixer()
 {
     PM_LOG_DEBUG("PulseAudioMixer destructor");
+    // Both timers hold this object.
+    if (mTimerID)
+        g_source_remove(mTimerID);
     if (mApiRetryID)
         g_source_remove(mApiRetryID);
 }
@@ -977,11 +981,27 @@ _timer (gpointer data)
     return FALSE;
 }
 
+// One timer at a time, known by its id so that the destructor can take it
+// away: it holds this object.
+void PulseAudioMixer::_scheduleTimer(guint delayMs)
+{
+    if (mTimerID)
+        g_source_remove(mTimerID);
+    mTimerID = g_timeout_add (delayMs, ::_timer, this);
+}
+
 void PulseAudioMixer::_timer()
 {
+    // Whether this is the timer or a call in between: no timer is left.
+    if (mTimerID)
+    {
+        g_source_remove(mTimerID);
+        mTimerID = 0;
+    }
+
     if (!_connectSocket())
     {
-        g_timeout_add (mTimeout, ::_timer, this);
+        _scheduleTimer(mTimeout);
         mTimeout *= 2;
         if (mTimeout > cMaxTimeout)
             mTimeout = cMinTimeout;
@@ -1373,7 +1393,7 @@ void PulseAudioMixer::_pulseGone(GIOChannel *ch)
     if (mObjMixerCallBack)
         mObjMixerCallBack->callBackMixerStatus(false, utils::ePulseMixer);
 
-    g_timeout_add (0, ::_timer, this);
+    _scheduleTimer(0);
 }
 
 void PulseAudioMixer::outputStreamOpened (EVirtualAudioSink sink, int sinkIndex, std::string trackId)
@@ -1540,7 +1560,7 @@ bool PulseAudioMixer::closeClient(int sinkIndex)
 void PulseAudioMixer::createPulseSocketCommunication()
 {
     PM_LOG_DEBUG("PulseAudioMixer::createPulseSocketCommunication");
-    g_timeout_add (0, ::_timer, this);
+    _scheduleTimer(0);
 }
 
 #if defined(AUDIOD_TEST_API)

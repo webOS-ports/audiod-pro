@@ -96,6 +96,7 @@ public:
     gboolean _pulseStatus(GIOChannel * ch, GIOCondition condition, gpointer user_data);
     void _pulseGone(GIOChannel * ch);
     void _timer();
+    void _scheduleTimer(guint delayMs);
     /// Tries the connection through the Pulse API again, while it is not there
     void _apiRetry();
     void _scheduleApiRetry();
@@ -124,6 +125,7 @@ private:
     MixerInterface *mObjMixerCallBack;
     // Direct socket connection to Pulse
     int mTimeout;
+    guint mTimerID;
     guint mApiRetryID;
     int mConnectAttempt;
 
