@@ -65,6 +65,11 @@ public:
     //! and the headsets' sinks went with it.
     std::vector<std::pair<std::string, std::string>> connectedDevices() const;
 
+    //! Those of the reported (address, adapter) that are not connected
+    //! yet, each once: the headsets a report is news of. A report that
+    //! only repeats what is known - as every one of a scan does - has none.
+    std::vector<std::pair<std::string, std::string>> came(
+        const std::vector<std::pair<std::string, std::string>> &reported) const;
     //! adapter's whole device list says these have A2DP to us: the
     //! devices on that adapter that were connected and are not among them.
     std::vector<std::string> gone(const std::string &adapter,

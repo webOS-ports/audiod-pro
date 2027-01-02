@@ -31,6 +31,7 @@
 #include "audioMixer.h"
 #include "log.h"
 #include "moduleFactory.h"
+#include "btDeviceList.h"
 #include "btState.h"
 #include "a2dpRestore.h"
 

@@ -70,6 +70,19 @@ std::vector<std::pair<std::string, std::string>> BtState::connectedDevices() con
     return {mConnected.begin(), mConnected.end()};
 }
 
+std::vector<std::pair<std::string, std::string>> BtState::came(
+    const std::vector<std::pair<std::string, std::string>> &reported) const
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    std::set<std::string> seen;
+    for (const auto &device : reported) {
+        if (!device.first.empty() && mConnected.count(device.first) == 0 &&
+            seen.insert(device.first).second)
+            out.push_back(device);
+    }
+    return out;
+}
+
 std::vector<std::string> BtState::gone(const std::string &adapter,
                                        const std::set<std::string> &reported) const
 {

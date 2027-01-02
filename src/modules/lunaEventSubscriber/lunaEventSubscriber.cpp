@@ -133,8 +133,8 @@ bool lunaEventSubscriber::subscriptionToKeyCallback(LSHandle *lshandle, LSMessag
             "Invalid event type");
         return false;
     }
-    PM_LOG_INFO(MSGID_LUNA_EVENT_SUBSCRIBER,INIT_KVCOUNT,
-        "Subscription Callback recieved from ctx = %s,%d", cb, (int)eEventToSubscribe);
+    /* Once for every message of every subscription: for debugging only. */
+    PM_LOG_DEBUG("Subscription Callback recieved from ctx = %s,%d", cb, (int)eEventToSubscribe);
     ModuleManager *pInstance = ModuleManager::getModuleManagerInstance();
     if ( nullptr != pInstance)
     {

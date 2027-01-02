@@ -128,15 +128,18 @@ bool BluetoothManager::initializeBluetoothConfigurationInfo()
 static pbnjson::JValue btReply(LSMessage *message, const char *caller)
 {
     const char *payload = LSMessageGetPayload(message);
-    pbnjson::JValue reply = pbnjson::JDomParser::fromString(payload ? payload : "");
+    if (!payload)
+        payload = "";
+    pbnjson::JValue reply = pbnjson::JDomParser::fromString(payload);
     if (!reply.isObject())
     {
         PM_LOG_ERROR(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
             "%s: reply is not a JSON object", caller);
         return pbnjson::JValue();
     }
-    PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-        "%s: got '%s'", caller, payload);
+    /* Not the reply itself: device/getStatus is an adapter's whole device
+     * list, kilobytes of it for each device a scan finds. */
+    PM_LOG_DEBUG("%s: got a reply of %zu bytes", caller, strlen(payload));
     return reply;
 }
 
@@ -159,8 +162,7 @@ int BluetoothManager::displayOfAdapter(const std::string &adapterAddress) const
 void BluetoothManager::setBlueToothA2DPActive(bool state, const std::string &address,
                                               const std::string &profile, const std::string &adapterAddress)
 {
-    PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT, \
-        "%s : state = %d, address = %s, profile = %s, adapterAddress = %s", \
+    PM_LOG_DEBUG("%s : state = %d, address = %s, profile = %s, adapterAddress = %s",
         __FUNCTION__, state, address.c_str(), profile.c_str(), adapterAddress.c_str());
     int display = displayOfAdapter(adapterAddress);
 
@@ -170,22 +172,20 @@ void BluetoothManager::setBlueToothA2DPActive(bool state, const std::string &add
         {
             /* bluetooth2 repeating itself: the headset did not come back,
              * so a drop of it that is to be undone still is. */
-            PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-                "%s BT device is already in connected state",  __FUNCTION__);
+            PM_LOG_DEBUG("%s BT device is already in connected state",  __FUNCTION__);
             return;
         }
         mA2dpRestore.a2dpBack(address);
         auto mapIter = mDisplayConnectionStatus.find(display);
         if (mapIter != mDisplayConnectionStatus.end())
             mapIter->second = true;
+        /* One line for a headset that came, and one below for one that
+         * went: what is worth reading of all that bluetooth2 reports. */
         PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-            "Display value is %d", display);
+            "%s: %s of %s connected on adapter %s, display %d",
+            __FUNCTION__, profile.c_str(), address.c_str(), adapterAddress.c_str(), display);
         if (mObjAudioMixer)
-        {
             mObjAudioMixer->programLoadBluetooth(address.c_str(), profile.c_str(), display);
-            PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT, \
-                "%s : loaded bluetooth device",  __FUNCTION__);
-        }
         if (mObjModuleManager)
         {
             events::EVENT_MASTER_VOLUME_STATUS_T eventMasterVolumeStatus;
@@ -211,13 +211,10 @@ void BluetoothManager::setBlueToothA2DPActive(bool state, const std::string &add
         if (mapIter != mDisplayConnectionStatus.end())
             mapIter->second = false;
         PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-                "Display value is %d", display);
+            "%s: %s of %s disconnected on adapter %s, display %d",
+            __FUNCTION__, profile.c_str(), address.c_str(), adapterAddress.c_str(), display);
         if (mObjAudioMixer)
-        {
             mObjAudioMixer->programUnloadBluetooth(profile.c_str(), display);
-            PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-                "%s : unloaded bluetooth device",  __FUNCTION__);
-        }
     }
     if (mObjModuleManager && display != 0)
     {
@@ -291,51 +288,24 @@ void BluetoothManager::btDeviceGetStatusInfo (LSMessage *message)
         return;
     }
 
-    std::string replyAdapter = btString(reply, "adapterAddress");
+    /* Most reports say nothing new of a headset: a scan sends the whole
+     * list again for each device it finds. Those pass without a line in
+     * the log and without a word to PulseAudio. */
+    const BtDeviceList::Report report = BtDeviceList::parse(reply);
+    PM_LOG_DEBUG("%s: %zu headset(s) with A2DP on adapter %s, %u other device(s) with A2DP",
+        __FUNCTION__, report.headsets.size(), report.adapter.c_str(), report.notHeadsets);
+
+    for (const auto &headset : mBtState.came(report.headsets))
+        setBlueToothA2DPActive(true, headset.first, "a2dp", headset.second);
+
     std::set<std::string> reported;
-    pbnjson::JValue devices = reply["devices"];
-    for (int i = 0; devices.isArray() && i < devices.arraySize(); i++)
+    for (const auto &headset : report.headsets)
     {
-        pbnjson::JValue device = devices[i];
-        pbnjson::JValue profiles = device["connectedProfiles"];
-        bool a2dp = false;
-        for (int j = 0; profiles.isArray() && j < profiles.arraySize(); j++)
-            a2dp = a2dp || (profiles[j].isString() && profiles[j].asString() == "a2dp");
-        if (!a2dp)
-            continue;
-
-        /* A device we are the A2DP sink of (a phone playing to us), or
-         * the hands-free gateway, is not a headset to play to. */
-        bool sink = true;
-        pbnjson::JValue roles = device["connectedRoles"];
-        for (int k = 0; roles.isArray() && k < roles.arraySize(); k++)
-        {
-            std::string role = roles[k].isString() ? roles[k].asString() : std::string();
-            if (role == "A2DP_SRC" || role == "HFP_AG")
-                sink = false;
-        }
-        std::string address = btString(device, "address");
-        std::string adapterAddress = btString(device, "adapterAddress");
-        if (adapterAddress.empty())
-            adapterAddress = replyAdapter;
-        if (!sink || address.empty())
-        {
-            PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-                "%s: %s is not a headset to play to", __FUNCTION__, address.c_str());
-            continue;
-        }
-        reported.insert(address);
-        if (replyAdapter.empty())
-            replyAdapter = adapterAddress;
-
-        PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-            "Send info to PA for loading the bluez module, address = %s", address.c_str());
-        setBlueToothA2DPActive(true, address, "a2dp", adapterAddress);
-
-        if (mBtState.takeA2dpSubscription(adapterAddress))
+        reported.insert(headset.first);
+        if (mBtState.takeA2dpSubscription(headset.second))
         {
             std::string payload = string_printf("{\"adapterAddress\":\"%s\",\"address\":\"%s\",\"subscribe\":true}",
-                adapterAddress.c_str(), address.c_str());
+                headset.second.c_str(), headset.first.c_str());
             PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
                 "a2dp/getStatus payload = %s", payload.c_str());
             mObjModuleManager->subscribeKeyInfo(this, eLunaEventA2DPStatus,
@@ -346,12 +316,8 @@ void BluetoothManager::btDeviceGetStatusInfo (LSMessage *message)
     /* The whole list of the adapter: whatever was connected on it and is
      * not in it any more has gone - also while audiod was not told, as when
      * a subscription had ended. */
-    for (const std::string &address : mBtState.gone(replyAdapter, reported))
-    {
-        PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-            "%s: %s no longer has A2DP", __FUNCTION__, address.c_str());
-        setBlueToothA2DPActive(false, address, "a2dp", replyAdapter);
-    }
+    for (const std::string &address : mBtState.gone(report.adapter, reported))
+        setBlueToothA2DPActive(false, address, "a2dp", report.adapter);
 }
 
 void BluetoothManager::btA2DPGetStatusInfo (LSMessage *message)
@@ -370,9 +336,8 @@ void BluetoothManager::btA2DPGetStatusInfo (LSMessage *message)
     std::string address = btString(reply, "address");
     std::string adapterAddress = btString(reply, "adapterAddress");
     bool connected = btBool(reply, "connected");
-    PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-        "Device MAC address %s Connection Status %d adapter address %s",\
-            address.c_str(), connected, adapterAddress.c_str());
+    PM_LOG_DEBUG("Device MAC address %s Connection Status %d adapter address %s",
+        address.c_str(), connected, adapterAddress.c_str());
     if (address.empty())
     {
         PM_LOG_ERROR(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
@@ -437,8 +402,7 @@ void BluetoothManager::btA2DPSourceGetStatus(LSMessage *message)
 
 void BluetoothManager::a2dpDeviceGetStatus (LSMessage *message)
 {
-    PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-        "%s ", __FUNCTION__);
+    PM_LOG_DEBUG("%s ", __FUNCTION__);
 
     std::string payload = LSMessageGetPayload(message);
 
@@ -504,8 +468,7 @@ void BluetoothManager::a2dpDeviceGetStatus (LSMessage *message)
 
 void BluetoothManager::eventKeyInfo (LUNA_KEY_TYPE_E type, LSMessage *message)
 {
-    PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-        "%s LUNA_KEY_TYPE_E = %d", __FUNCTION__, (int)type);
+    PM_LOG_DEBUG("%s LUNA_KEY_TYPE_E = %d", __FUNCTION__, (int)type);
     if (type == eEventBTAdapter)
     {
         btAdapterQueryInfo(message);
@@ -739,8 +702,6 @@ void BluetoothManager::handleEvent(events::EVENTS_T* event)
         case eEventA2DPSourceStatus:
         case eEventBTAdapter:
         {
-            PM_LOG_INFO(MSGID_BLUETOOTH_MANAGER, INIT_KVCOUNT,\
-                    "handleEvent:: Calling eventKeyInfo");
             events::EVENT_KEY_INFO_T *keyInfoEvent = (events::EVENT_KEY_INFO_T*)event;
             eventKeyInfo(keyInfoEvent->type, keyInfoEvent->message);
         }
