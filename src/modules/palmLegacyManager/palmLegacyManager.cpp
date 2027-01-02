@@ -1173,8 +1173,9 @@ void PalmLegacyManager::paHoldCb(pa_context *, int success, void *userdata)
 
 void PalmLegacyManager::holdAudio(bool hold)
 {
-    PM_LOG_INFO(MSGID_PALM_LEGACY_MANAGER, INIT_KVCOUNT, "%s the sinks and sources for sleepd",
-                hold ? "Suspending" : "Resuming");
+    /* At every suspend and every resume, one or two a minute on a phone
+     * that sleeps: for debugging only. A failure is logged as an error. */
+    PM_LOG_DEBUG("%s the sinks and sources for sleepd", hold ? "Suspending" : "Resuming");
     if (mPaReady && mPaContext &&
         !PaStreamQuery::hold(mPaContext, hold, &PalmLegacyManager::paHoldCb, this))
         log(true, "Could not ask PulseAudio to suspend, or to resume, the sinks and sources");
